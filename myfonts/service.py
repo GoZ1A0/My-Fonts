@@ -134,7 +134,9 @@ class Service:
                 chars = payload['text']
                 if payload.get('missing'):
                     chars = ''.join(chr(int(cp)) for cp, ch in self.state['characters'].items()
-                                    if any(not self.state['samples'].get(f'{cp}:{i}') for i in range(1,6)))
+                                    if any(self.active(f'{cp}:{i}') is None or
+                                           'blank_or_very_pale' in self.active(f'{cp}:{i}').get('flags',[])
+                                           for i in range(1,6)))
                 if not chars.strip():
                     raise ValueError('没有需要书写的字符。')
                 progress('生成打印模板')

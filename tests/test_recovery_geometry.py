@@ -102,5 +102,18 @@ class RecoveryGeometryTests(unittest.TestCase):
         self.assertEqual(len(service.state['samples']),5)
         self.assertTrue(service.file(service.active('65:1')['file']).exists())
 
+    def test_deleted_slot_is_included_in_supplement_template(self):
+        service=Service();service.open(self.root/'supplement',True)
+        service.state['characters']['65']='A'
+        for slot in range(1,6):
+            service.state['samples'][f'65:{slot}']=[{'file':'placeholder.png','approved':True,'flags':[]}]
+        service.sample({'action':'delete','key':'65:3'})
+        service.start('template',{'missing':True,'text':''})
+        service.pool.shutdown(wait=True)
+        self.assertEqual(service.state['jobs'][-1]['status'],'complete',service.state['jobs'][-1])
+        from myfonts.layout import load_manifest
+        manifest=load_manifest(service.file(service.state['templates'][-1]['manifest']))
+        self.assertEqual(manifest['pages'][0]['characters'][0]['text'],'A')
+
 
 if __name__=='__main__': unittest.main()
