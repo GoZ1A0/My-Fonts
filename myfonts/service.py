@@ -1,0 +1,403 @@
+"""Offline desktop RPC service with transactional project and recoverable jobs."""
+import base64
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+import io
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+import sys
+import threading
+import time
+import uuid
+import zipfile
+
+import cv2
+import numpy as np
+from PIL import Image, ImageOps
+
+from .layout import load_manifest, write_json, geometry_digest
+from .template import generate, ASSETS
+from .scan import import_scans, page_images
+from .fontbuild import build_fonts
+
+
+class Service:
+    def __init__(self):
+        self.root = None
+        self.state = None
+        self.lock = threading.RLock()
+        self.pool = ThreadPoolExecutor(max_workers=1)
+        self.events = {}
+
+    def file(self, relative):
+        path = (self.root / relative).resolve()
+        if not path.is_relative_to(self.root):
+            raise ValueError('路径超出项目目录。')
+        return path
+
+    def save(self):
+        with self.lock, closing(sqlite3.connect(self.root / 'project.sqlite')) as db, db:
+            db.execute('CREATE TABLE IF NOT EXISTS project (id INTEGER PRIMARY KEY, data TEXT NOT NULL)')
+            db.execute('INSERT OR REPLACE INTO project VALUES (1, ?)', (json.dumps(self.state, ensure_ascii=False),))
+
+    def snapshot(self):
+        with self.lock:
+            return json.loads(json.dumps(self.state)) if self.state else None
+
+    def open(self, path, create=False):
+        if self.state and any(j['status'] == 'running' for j in self.state['jobs']):
+            raise ValueError('请先暂停当前项目的任务。')
+        root = Path(path).resolve()
+        root.mkdir(parents=True, exist_ok=True)
+        if create and (root / 'project.sqlite').exists():
+            raise ValueError('目录已有项目。')
+        if create:
+            state = {'schema_version': 2, 'id': uuid.uuid4().hex, 'name': root.name, 'family': root.name,
+                     'templates': [], 'characters': {}, 'samples': {}, 'jobs': [], 'fonts': [], 'exports': [], 'log': []}
+        elif not (root / 'project.sqlite').exists() and (root / 'project.myfonts.json').exists():
+            legacy=json.loads((root/'project.myfonts.json').read_text(encoding='utf-8'))
+            state={'schema_version':2,'id':uuid.uuid4().hex,'name':root.name,'family':legacy.get('family',root.name),
+                   'templates':[],'characters':{},'samples':{},'jobs':[],'fonts':[],'exports':[],'log':[]}
+            for cp, paths in legacy['samples'].items():
+                state['characters'][cp]=chr(int(cp))
+                for slot, relative in enumerate(paths,1):
+                    if relative:
+                        if not (root/relative).resolve().is_relative_to(root):
+                            raise ValueError('旧项目样本路径超出目录。')
+                        state['samples'][f'{cp}:{slot}']=[{'id':uuid.uuid4().hex,'file':relative,
+                            'approved':False,'flags':legacy.get('issues',{}).get(f'{cp}-{slot-1}',[]),'source':'legacy'}]
+            if (root/'template.manifest.json').exists():
+                manifest=load_manifest(root/'template.manifest.json')
+                state['templates'].append({'id':manifest['template_id'],'pdf':'template.pdf',
+                    'manifest':'template.manifest.json','pages':len(manifest['pages']),'mode':manifest['mode'],'created':time.time()})
+        else:
+            if not (root/'project.sqlite').exists():
+                raise ValueError('所选目录没有 MyFonts 项目。')
+            with closing(sqlite3.connect(root / 'project.sqlite')) as db:
+                row = db.execute('SELECT data FROM project WHERE id=1').fetchone()
+                if not row:
+                    raise ValueError('项目数据缺失。')
+                state = json.loads(row[0])
+                if state['schema_version'] != 2:
+                    raise ValueError('不支持的项目版本。')
+        self.root, self.state = root, state
+        for job in state['jobs']:
+            if job['status'] in {'running','queued'}:
+                job['status'] = 'paused'
+                job['message'] = '已恢复检查点，可继续任务'
+        self.save()
+        return self.snapshot()
+
+    def log(self, message):
+        with self.lock:
+            self.state['log'].append({'time': time.time(), 'message': message})
+            self.state['log'] = self.state['log'][-500:]
+            self.save()
+
+    def start(self, kind, payload):
+        with self.lock:
+            if any(j['status'] in {'running','queued'} for j in self.state['jobs']):
+                raise ValueError('请等待或暂停当前任务。')
+            job = {'id': uuid.uuid4().hex, 'kind': kind, 'payload': payload, 'status': 'queued',
+                   'message': '等待处理', 'created': time.time()}
+            self.state['jobs'].append(job)
+            self.save()
+            self.resume(job['id'])
+            return job['id']
+
+    def resume(self, identifier):
+        job = next(j for j in self.state['jobs'] if j['id'] == identifier)
+        if job['status'] not in {'queued','paused','failed'}:
+            raise ValueError('任务当前无法继续。')
+        if any(j['id'] != identifier and j['status'] in {'running','queued'} for j in self.state['jobs']):
+            raise ValueError('已有任务运行中。')
+        self.events[identifier] = threading.Event()
+        job['status'] = 'queued'
+        self.save()
+        self.pool.submit(self.run, job)
+
+    def run(self, job):
+        try:
+            job['status'] = 'running'
+            self.save()
+            payload = job['payload']
+            def progress(message):
+                if self.events[job['id']].is_set():
+                    raise InterruptedError('任务已暂停')
+                job['message'] = message
+                self.save()
+            if job['kind'] == 'template':
+                directory = self.root / 'templates' / job['id']
+                directory.mkdir(parents=True, exist_ok=True)
+                chars = payload['text']
+                if payload.get('missing'):
+                    chars = ''.join(chr(int(cp)) for cp, ch in self.state['characters'].items()
+                                    if any(not self.state['samples'].get(f'{cp}:{i}') for i in range(1,6)))
+                if not chars.strip():
+                    raise ValueError('没有需要书写的字符。')
+                progress('生成打印模板')
+                pdf, manifest_path, manifest = generate(directory/'template', chars, paper=payload.get('paper','A4'),
+                    rows=int(payload.get('rows',5)), cols=int(payload.get('cols',3)), mode=payload.get('mode','blank'),
+                    margin=int(float(payload.get('margin',24))*1000),
+                    font_path=ASSETS / payload.get('reference','NotoSansCJKsc-Regular.otf'), progress=progress)
+                record = {'id': manifest['template_id'], 'pdf': str(pdf.relative_to(self.root)),
+                          'manifest': str(manifest_path.relative_to(self.root)), 'pages': len(manifest['pages']),
+                          'mode': manifest['mode'], 'created': time.time(), 'missing': payload.get('missing',False)}
+                with self.lock:
+                    self.state['templates'].append(record)
+                    for page in manifest['pages']:
+                        for ch in page['characters']:
+                            self.state['characters'][str(ch['codepoint'])] = ch['text']
+            elif job['kind'] == 'scan':
+                template = next(t for t in self.state['templates'] if t['id']==payload['template'])
+                manifest = load_manifest(self.file(template['manifest']))
+                folder = self.root / 'scans' / job['id']
+                sources = []
+                for file_index, filename in enumerate(payload['files']):
+                    path = Path(filename)
+                    destination = self.root / 'sources' / job['id'] / f'{file_index:04d}-{path.name}'
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    if not destination.exists():
+                        if not path.is_file():
+                            raise ValueError(f'源文件不存在：{path.name}')
+                        temporary=destination.with_suffix(destination.suffix+'.tmp')
+                        shutil.copyfile(path, temporary)
+                        temporary.replace(destination)
+                    sources.append(destination)
+                corrections = {}
+                for item in payload.get('corrections',[]):
+                    corrections[f"{sources[item['file_index']].resolve()}::{item['source_page']}"] = item
+                def page_done(row):
+                    with self.lock:
+                        for sample in row.get('samples',[]):
+                            if not sample.get('mask'):
+                                continue
+                            key = f"{sample['codepoint']}:{sample['slot_no']}"
+                            revision = {**sample, 'id': uuid.uuid4().hex, 'approved': False,
+                                'file': str((folder/row['folder']/sample['mask']).relative_to(self.root)),
+                                'raw_file': str((folder/row['folder']/sample['raw']).relative_to(self.root)),
+                                'template': template['id'], 'source_page': row['source_page'], 'job': job['id']}
+                            versions = self.state['samples'].setdefault(key, [])
+                            if not any(v.get('file') == revision['file'] for v in versions):
+                                versions.append(revision)
+                            # Approved samples retain priority over later scans.
+                        progress(f"第 {row['source_page']} 页 · {row['status']}" + (' · '+row['message'] if row.get('message') else ''))
+                job['report'] = str((folder/'scan-report.json').relative_to(self.root))
+                report = import_scans(sources, manifest, folder, int(payload.get('dpi',300)), resume=True,
+                    cancelled=self.events[job['id']].is_set, corrections=corrections, progress=page_done,
+                    reference_pdf=self.file(template['pdf']))
+                job['report'] = str((folder/'scan-report.json').relative_to(self.root))
+                failures = [row for row in report['pages'] if row['status']=='failed']
+                if failures:
+                    raise ValueError('；'.join(row['message'] for row in failures))
+            elif job['kind'] == 'font':
+                snapshot = payload['snapshot']
+                selected = {int(cp): [self.file(p) for p in paths] for cp, paths in snapshot.items()}
+                directory = self.root / 'fonts' / job['id']
+                files = build_fonts(selected, directory, payload['family'], author=payload.get('author',''),
+                    version=payload.get('version','1.000'), smoothing=float(payload.get('smoothing',.45)),
+                    formats=payload.get('formats',['ttf','otf','woff2']), static=payload.get('static',True), progress=progress,
+                    baseline_shift=int(payload.get('baseline_shift',0)),width_scale=float(payload.get('width_scale',1)))
+                write_json(directory/'build-manifest.json',{'family':payload['family'],'samples':snapshot,
+                    'omitted_characters':payload.get('omitted',[]),'configuration':{k:v for k,v in payload.items() if k!='snapshot'}})
+                self.state['family']=payload['family']
+                self.state['fonts'].append({'id':job['id'], 'family':payload['family'], 'created':time.time(),
+                    'snapshot':snapshot, 'files':[str((directory/f).relative_to(self.root)) for f in files]})
+            else:
+                raise ValueError('未知任务类型。')
+            job.update(status='complete', message='已完成')
+        except InterruptedError:
+            job.update(status='paused', message='已暂停，已完成页面已保存')
+        except Exception as error:
+            job.update(status='failed', message=str(error))
+        finally:
+            self.log(f"{job['kind']} · {job['message']}")
+            self.save()
+
+    def active(self, key):
+        versions = self.state['samples'].get(key, [])
+        if versions and versions[-1].get('tombstone'):
+            return None
+        last_deleted=next((i for i in range(len(versions)-1,-1,-1) if versions[i].get('tombstone')),-1)
+        versions=versions[last_deleted+1:]
+        valid = [v for v in versions if not v.get('deleted')]
+        approved = [v for v in valid if v.get('approved')]
+        return (approved or valid)[-1] if valid else None
+
+    def sample(self, args):
+        key = args['key']
+        current = self.active(key)
+        if args['action']=='approve':
+            if current:
+                current['approved'] = True
+        elif args['action']=='delete':
+            self.state['samples'].setdefault(key,[]).append({'tombstone':True,'id':uuid.uuid4().hex})
+        elif args['action']=='undo':
+            versions = self.state['samples'].get(key,[])
+            if versions:
+                versions.pop()
+        elif args['action']=='swap':
+            other = args['other']
+            if other.split(':')[0] != key.split(':')[0] or other.split(':')[-1] not in {'1','2','3','4','5'}:
+                raise ValueError('只能交换同一字符的五个槽位。')
+            self.state['samples'][key], self.state['samples'][other] = self.state['samples'].get(other,[]), self.state['samples'].get(key,[])
+        elif args['action']=='edit':
+            raw = base64.b64decode(args['data'].split(',')[-1], validate=True)
+            if len(raw) > 8_000_000:
+                raise ValueError('样本图片过大。')
+            image = Image.open(io.BytesIO(raw)).convert('RGBA')
+            if image.width*image.height > 4_000_000:
+                raise ValueError('样本图片尺寸过大。')
+            background = Image.new('RGBA',image.size,'white')
+            image = Image.alpha_composite(background,image).convert('L')
+            folder = self.root/'samples'
+            folder.mkdir(exist_ok=True)
+            path = folder/(uuid.uuid4().hex+'.png')
+            image.save(path)
+            self.state['samples'].setdefault(key,[]).append({'id':uuid.uuid4().hex,'file':str(path.relative_to(self.root)),
+                'approved':True,'flags':[],'source':'editor','key':key})
+        else:
+            raise ValueError('未知样本操作。')
+        self.save()
+        return self.snapshot()
+
+    def asset(self, relative):
+        path = self.file(relative)
+        if path.suffix.lower() in {'.ttf','.otf','.woff2'}:
+            return 'data:font/ttf;base64,'+base64.b64encode(path.read_bytes()).decode()
+        with Image.open(path) as image:
+            image.thumbnail((1600,1600))
+            output = io.BytesIO()
+            image.convert('RGB').save(output,format='PNG')
+        return 'data:image/png;base64,'+base64.b64encode(output.getvalue()).decode()
+
+    def export(self, args):
+        destination = Path(args['destination']).resolve()
+        if args['kind'] in {'project','samples'}:
+            if destination.is_relative_to(self.root):
+                raise ValueError('请选择项目目录以外的位置导出压缩包。')
+            self.save()
+            with zipfile.ZipFile(destination,'w',compression=zipfile.ZIP_DEFLATED) as archive:
+                if args['kind']=='project':
+                    for file in self.root.rglob('*'):
+                        if file.is_file() and not file.name.endswith(('-wal','-shm','-journal')):
+                            archive.write(file,file.relative_to(self.root))
+                else:
+                    index = {}
+                    for key in self.state['samples']:
+                        current = self.active(key)
+                        if current:
+                            name = 'samples/'+key.replace(':','-')+'.png'
+                            archive.write(self.file(current['file']),name)
+                            index[key] = name
+                    archive.writestr('index.json',json.dumps(index,ensure_ascii=False))
+        else:
+            source = self.file(args['source'])
+            shutil.copyfile(source,destination)
+        self.state['exports'].append({'kind':args['kind'],'path':str(destination),'time':time.time()})
+        self.save()
+        return str(destination)
+
+    def dispatch(self, op, args):
+        if self.state and any(j['status'] in {'running','queued'} for j in self.state['jobs']) and op in {'sample','restore','create','open'}:
+            raise ValueError('请先暂停或等待当前任务。')
+        if op=='text_file':
+            path=Path(args['path'])
+            if path.stat().st_size>4_000_000: raise ValueError('文本文件超过 4 MB。')
+            return path.read_text(encoding='utf-8-sig')
+        if op=='folder_files':
+            from .scan import matched_files
+            return [str(p) for p in matched_files([Path(args['path'])], True)]
+        if op=='create':
+            return self.open(args['path'],True)
+        if op=='open':
+            return self.open(args['path'])
+        if op=='restore':
+            root=Path(args['path']).resolve()
+            root.mkdir(parents=True,exist_ok=True)
+            if any(root.iterdir()):
+                raise ValueError('请选择空目录。')
+            with zipfile.ZipFile(args['archive']) as archive:
+                if sum(i.file_size for i in archive.infolist())>20_000_000_000 or len(archive.infolist())>200000:
+                    raise ValueError('项目包过大。')
+                for name in archive.namelist():
+                    if ':' in name or not (root/name).resolve().is_relative_to(root):
+                        raise ValueError('项目包路径无效。')
+                if 'project.sqlite' not in archive.namelist():
+                    raise ValueError('缺少项目数据库。')
+                archive.extractall(root)
+            return self.open(root)
+        if op=='preset':
+            name=args['name']
+            if name in {'3500','7000'}:
+                return (ASSETS/(name+'.txt')).read_text(encoding='utf-8')
+            if name=='gb2312':
+                result=''
+                for high in range(0xA1,0xF8):
+                    for low in range(0xA1,0xFF):
+                        try: result+=bytes([high,low]).decode('gb2312')
+                        except UnicodeDecodeError: pass
+                return result
+            return ''.join(chr(i) for i in range(33,127)) if name=='ascii' else '0123456789' if name=='digits' else '，。！？；：“”‘’（）《》【】、…—,.!?;:()[]+-=/%'
+        if op=='source_page':
+            for index,image in page_images(Path(args['path']),150):
+                if index==int(args.get('page',1)):
+                    if isinstance(image,Exception): raise image
+                    output=io.BytesIO()
+                    Image.fromarray(image).save(output,format='PNG')
+                    return {'data':'data:image/png;base64,'+base64.b64encode(output.getvalue()).decode(),
+                            'width':image.shape[1], 'height':image.shape[0],
+                            'scale_to_300':2 if Path(args['path']).suffix.lower()=='.pdf' else 1}
+            raise ValueError('源文件没有该页。')
+        if op=='template_info':
+            template=next(t for t in self.state['templates'] if t['id']==args['id'])
+            return load_manifest(self.file(template['manifest']))
+        if not self.root:
+            raise ValueError('请打开项目。')
+        if op=='state': return {'project':self.snapshot(),'root':str(self.root)}
+        if op=='asset': return self.asset(args['path'])
+        if op=='logs':
+            write_json(Path(args['destination']),self.state['log'])
+            return True
+        if op=='sample': return self.sample(args)
+        if op=='export':
+            if any(j['status'] in {'running','queued'} for j in self.state['jobs']):
+                raise ValueError('请等待任务结束后导出。')
+            return self.export(args)
+        if op=='start':
+            if args['kind']=='font':
+                selected={}
+                missing=[]
+                for cp in self.state['characters']:
+                    slots=[self.active(f'{cp}:{i}') for i in range(1,6)]
+                    if any(v is None or not v.get('approved') for v in slots): missing.append(cp)
+                    else: selected[cp]=[v['file'] for v in slots]
+                if missing and not args['payload'].get('subset'):
+                    raise ValueError(f'{len(missing)} 个字符尚未补齐并确认五个样本。')
+                args['payload']['snapshot']=selected
+                args['payload']['omitted']=missing
+            return self.start(args['kind'],args['payload'])
+        if op=='resume':
+            self.resume(args['id']); return True
+        if op=='pause':
+            self.events[args['id']].set(); return True
+        raise ValueError('未知请求。')
+
+
+def main():
+    if hasattr(sys.stdin,'reconfigure'):
+        sys.stdin.reconfigure(encoding='utf-8')
+        sys.stdout.reconfigure(encoding='utf-8')
+    service=Service()
+    for line in sys.stdin:
+        try:
+            request=json.loads(line)
+            result=service.dispatch(request['op'],request.get('args',{}))
+            response={'id':request['id'],'result':result}
+        except Exception as error:
+            response={'id':request.get('id') if 'request' in locals() else None,'error':str(error)}
+        print(json.dumps(response,ensure_ascii=False),flush=True)
+    for event in service.events.values(): event.set()
+    service.pool.shutdown(wait=True)

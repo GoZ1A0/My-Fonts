@@ -1,0 +1,36 @@
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath $PSScriptRoot
+$env:PYTHONPATH = (Resolve-Path .runtime).Path
+node node_modules/esbuild/bin/esbuild ui/app.js --bundle --format=esm --outfile=ui/bundle.js
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+python -m PyInstaller --noconfirm --console --name MyFontsEngine --paths .runtime --add-data 'myfonts/assets;myfonts/assets' --collect-all pypdfium2 --collect-all cv2 worker.py
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+@'
+from pathlib import Path
+import json
+import shutil
+root=Path.cwd()
+destination=root/'dist/MyFontsDesktop'
+if destination.exists():
+    if destination.resolve().parent != (root/'dist').resolve(): raise ValueError('Invalid staging path')
+    shutil.rmtree(destination)
+shutil.copytree(root/'node_modules/electron/dist',destination)
+(destination/'electron.exe').rename(destination/'MyFonts.exe')
+resources=destination/'resources'
+shutil.copytree(root/'dist/MyFontsEngine',resources/'engine')
+shutil.copytree(root/'ui',resources/'ui',ignore=shutil.ignore_patterns('app.js'))
+(resources/'app/electron').mkdir(parents=True)
+shutil.copy(root/'electron/main.cjs',resources/'app/electron/main.cjs')
+shutil.copy(root/'electron/preload.cjs',resources/'app/electron/preload.cjs')
+(resources/'app/package.json').write_text(json.dumps({'name':'myfonts','version':'1.0.0','main':'electron/main.cjs'}))
+lines=[]
+for file in destination.rglob('*'):
+    if file.is_file(): lines.append('Delete "$INSTDIR\\'+str(file.relative_to(destination))+'"')
+for folder in sorted((p for p in destination.rglob('*') if p.is_dir()),key=lambda p:len(p.parts),reverse=True):
+    lines.append('RMDir "$INSTDIR\\'+str(folder.relative_to(destination))+'"')
+(root/'output/uninstall-files.nsh').write_text('\n'.join(lines),encoding='utf-8')
+'@ | python -
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+icacls 'dist\MyFontsDesktop' /grant '*S-1-15-2-1:(OI)(CI)(RX)'
+& .\output\tools\nsis-3.11\makensis.exe /V2 installer.nsi
+exit $LASTEXITCODE

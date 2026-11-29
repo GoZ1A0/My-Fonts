@@ -1,0 +1,5 @@
+3500.txt: Table of General Standard Chinese Characters (2013), Level 1.
+Transcription: https://github.com/lqfeng/ChineseCharacters
+7000.txt: List of Commonly Used Characters in Modern Chinese (1988).
+Transcription: https://github.com/NightFurySL2001/cjktables/blob/master/china/standard/xiandai_tongyong.txt
+Official source: https://www.moe.gov.cn/ewebeditor/uploadfile/2015/01/12/20150112165927212.pdf

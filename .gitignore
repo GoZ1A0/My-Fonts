@@ -1,0 +1,14 @@
+.runtime/
+.runtime-wheels/
+.venv/
+__pycache__/
+*.py[cod]
+output/
+build/
+dist/
+*.spec
+node_modules/
+.npm-cache/
+.electron-cache/
+ui/bundle.js
+

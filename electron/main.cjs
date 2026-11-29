@@ -1,0 +1,102 @@
+const {app, BrowserWindow, ipcMain, dialog, shell} = require('electron');
+const {spawn} = require('node:child_process');
+const path = require('node:path');
+const readline = require('node:readline');
+if (process.env.MYFONTS_PROFILE) {
+  require('node:fs').mkdirSync(process.env.MYFONTS_PROFILE,{recursive:true});
+  app.setPath('userData',process.env.MYFONTS_PROFILE);
+  app.setPath('crashDumps',path.join(process.env.MYFONTS_PROFILE,'crashes'));
+}
+if (!app.requestSingleInstanceLock()) app.exit(0);
+let child, window, sequence = 0;
+app.on('second-instance',()=>{if(window){window.show();window.focus();}});
+const pending = new Map();
+const base = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
+function rpc(op, args = {}) {
+  return new Promise((resolve, reject) => {
+    const id = ++sequence;
+    pending.set(id, {resolve, reject});
+    child.stdin.write(JSON.stringify({id, op, args}) + '\n');
+  });
+}
+app.whenReady().then(async () => {
+  const engine = app.isPackaged ? path.join(base, 'engine', 'MyFontsEngine.exe') : path.join(base,'dist','MyFontsEngine','MyFontsEngine.exe');
+  child = spawn(engine, [], {windowsHide: true, stdio: ['pipe','pipe','pipe'], env: {...process.env, PYTHONUTF8:'1'}});
+  child.on('error', error => dialog.showErrorBox('MyFonts 引擎无法启动', error.message));
+  child.stderr.on('data', data => console.error(String(data)));
+  child.on('exit', () => {
+    for (const item of pending.values()) item.reject(new Error('处理引擎已退出，请重新打开软件。'));
+    pending.clear();
+  });
+  readline.createInterface({input:child.stdout}).on('line', line => {
+    try {
+      const result = JSON.parse(line), waiter = pending.get(result.id);
+      if (waiter) {
+        pending.delete(result.id);
+        if (result.error) waiter.reject(new Error(result.error)); else waiter.resolve(result.result);
+      }
+    } catch (error) { console.error(error); }
+  });
+  ipcMain.handle('rpc', (_, op, args) => rpc(op,args));
+  ipcMain.handle('dialog', async (_, options) => {
+    if (options.save) return (await dialog.showSaveDialog(window, options)).filePath;
+    const result = await dialog.showOpenDialog(window, options);
+    return result.canceled ? [] : result.filePaths;
+  });
+  ipcMain.handle('open', async (_, relative) => {
+    const state = await rpc('state');
+    const file = path.resolve(state.root, relative);
+    if (!file.startsWith(path.resolve(state.root) + path.sep)) throw new Error('路径超出项目目录');
+    if (!['.pdf','.json','.txt'].includes(path.extname(file).toLowerCase())) throw new Error('请从导出目录打开字体。');
+    return shell.openPath(file);
+  });
+  ipcMain.handle('print-preview', async (_, data) => {
+    const preview = new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
+    try {
+      await preview.loadFile(path.join(base,'ui','preview.html'));
+      await preview.webContents.executeJavaScript(`(async()=>{
+        const data=${JSON.stringify(data)};
+        const font=await new FontFace('MyFontsPreview','url('+data.font+')').load();document.fonts.add(font);
+        const area=document.getElementById('preview');area.innerHTML=data.html;area.setAttribute('style',data.style||'');
+        await document.fonts.ready;
+      })()`);
+      const pdf=await preview.webContents.printToPDF({pageSize:'A4',printBackground:true,preferCSSPageSize:true});
+      require('node:fs').writeFileSync(data.destination,pdf);
+      return true;
+    } finally {preview.destroy();}
+  });
+  window = new BrowserWindow({width:1180,height:820,minWidth:480,minHeight:620,title:'MyFonts',show:!process.argv.includes('--smoke-test'),
+    backgroundColor:'#f8f9ff', webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+  window.webContents.setWindowOpenHandler(() => ({action:'deny'}));
+  window.webContents.on('will-navigate', event => event.preventDefault());
+  await window.loadFile(path.join(base,'ui','index.html'));
+  if (process.argv.includes('--smoke-test')) {
+    const results = await window.webContents.executeJavaScript(`(async()=>{await customElements.whenDefined('md-filled-button');return {material:!!customElements.get('md-filled-button'), title:document.title, navigation:document.querySelectorAll('nav button').length}})()`);
+    const args=process.argv.indexOf('--smoke-test');
+    const folder=process.argv[args+1];
+    if(folder){
+      await rpc('create',{path:folder});
+      await rpc('start',{kind:'template',payload:{text:'永人山水A7。，',paper:'A4',mode:'blank'}});
+      for(let tries=0;tries<100;tries++){
+        const state=await rpc('state');const job=state.project.jobs.at(-1);
+        if(job.status==='failed')throw new Error(job.message);
+        if(job.status==='complete')break;
+        await new Promise(resolve=>setTimeout(resolve,100));
+      }
+      await window.webContents.executeJavaScript(`document.getElementById('open').disabled=true`);
+      const data=await rpc('state');results.templatePages=data.project.templates[0]?.pages;
+      await window.webContents.executeJavaScript(`window.dispatchEvent(new Event('myfonts-project-opened'))`);
+      await new Promise(resolve=>setTimeout(resolve,400));
+    }
+    require('node:fs').writeFileSync(path.join(path.dirname(process.execPath),'smoke-result.json'),JSON.stringify(results));
+    const picture=await window.webContents.capturePage();
+    require('node:fs').writeFileSync(path.join(path.dirname(process.execPath),'smoke.png'),picture.toPNG());
+    window.setSize(560,780);
+    await new Promise(resolve=>setTimeout(resolve,200));
+    const narrow=await window.webContents.capturePage();
+    require('node:fs').writeFileSync(path.join(path.dirname(process.execPath),'smoke-narrow.png'),narrow.toPNG());
+    app.quit();
+  }
+});
+app.on('window-all-closed', () => app.quit());
+app.on('before-quit', () => {if(child) child.stdin.end();});
