@@ -141,7 +141,8 @@ class Service:
                 pdf, manifest_path, manifest = generate(directory/'template', chars, paper=payload.get('paper','A4'),
                     rows=int(payload.get('rows',5)), cols=int(payload.get('cols',3)), mode=payload.get('mode','blank'),
                     margin=int(float(payload.get('margin',24))*1000),
-                    font_path=ASSETS / payload.get('reference','NotoSansCJKsc-Regular.otf'), progress=progress)
+                    font_path=ASSETS / payload.get('reference','NotoSansCJKsc-Regular.otf'), progress=progress,
+                    charset=payload.get('preset','custom') if not payload.get('missing') else 'custom')
                 record = {'id': manifest['template_id'], 'pdf': str(pdf.relative_to(self.root)),
                           'manifest': str(manifest_path.relative_to(self.root)), 'pages': len(manifest['pages']),
                           'mode': manifest['mode'], 'created': time.time(), 'missing': payload.get('missing',False)}

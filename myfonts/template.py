@@ -10,7 +10,7 @@ from fontTools.ttLib import TTFont
 import qrcode
 from reportlab.pdfgen.canvas import Canvas
 
-from .layout import DICTIONARY, make_manifest, qr_payload, write_json
+from .layout import DICTIONARY, make_manifest, qr_payload, write_json, geometry_digest
 
 
 ASSETS = Path(__file__).with_name("assets")
@@ -135,7 +135,7 @@ def paint_labels(canvas, manifest, page):
                       f"{manifest['paper']}  /  {manifest['mode'].upper()}  /  Page {page['page_no']} of {page['page_count']}")
     canvas.setFont("Helvetica", 7)
     canvas.drawString(pt(69_000), pt(height - 29_000),
-                      f"Template {manifest['template_id'][:12]}  |  Custom v1  |  Characters {page['character_range'][0]}-{page['character_range'][1]}")
+                      f"Template {manifest['template_id'][:12]}  |  {manifest['charset']['id']} v{manifest['charset']['version']}  |  Characters {page['character_range'][0]}-{page['character_range'][1]}")
     canvas.drawString(pt(69_000), pt(height - 33_000), "Print at actual size (100%). Write with a dark pen. Scan in grayscale at 300 DPI.")
     canvas.setStrokeGray(0)
     canvas.setLineWidth(0.6)
@@ -178,7 +178,7 @@ def paint_cell(canvas, font, char, index, cell, manifest):
         canvas.setDash()
 
 
-def generate(output, text, paper="A4", rows=5, cols=3, margin=24_000, mode="blank", font_path=None, progress=None):
+def generate(output, text, paper="A4", rows=5, cols=3, margin=24_000, mode="blank", font_path=None, progress=None, charset='custom'):
     selected_font = Path(font_path) if font_path else FONT_PATH
     if not (ASSETS / "OFL-NotoCJK.txt").is_file():
         raise ValueError("缺少内置参考字体的许可文件。")
@@ -192,6 +192,13 @@ def generate(output, text, paper="A4", rows=5, cols=3, margin=24_000, mode="blan
         manifest = make_manifest(text, paper, rows, cols, margin, mode, {
             "name": selected_font.stem, "version": face['name'].getDebugName(5), "license": "OFL-1.1",
             "sha256": font_sha})
+        identity={'3500':('TGHZ-L1',2013),'7000':('XDTY',1988),'gb2312':('GB2312',1980),
+                  'ascii':('ASCII',1),'digits':('digits',1),'punctuation':('punctuation',1)}
+        charset_id,charset_version=identity.get(charset,('custom',1))
+        manifest['charset'].update(id=charset_id,version=charset_version)
+        manifest['missing_reference_codepoints']=list(dict.fromkeys(ch['codepoint'] for p in manifest['pages']
+            for ch in p['characters'] if ch['codepoint'] not in font.cmap))
+        manifest['geometry_sha256']=geometry_digest(manifest)
         with tempfile.TemporaryDirectory(dir=pdf_path.parent) as directory:
             temporary_pdf = Path(directory) / pdf_path.name
             temporary_manifest = Path(directory) / json_path.name
