@@ -79,5 +79,28 @@ class RecoveryGeometryTests(unittest.TestCase):
         self.assertEqual(reopened.state['jobs'][-1]['status'],'paused')
         self.assertEqual(reopened.active('65:1')['file'],first)
 
+    def test_resume_reconciles_page_committed_before_sample_state(self):
+        project=self.root/'project'
+        service=Service();service.open(project,True)
+        template_dir=project/'templates';template_dir.mkdir()
+        pdf,manifest_path,manifest=generate(template_dir/'template','A')
+        service.state['templates'].append({'id':manifest['template_id'],
+            'pdf':str(pdf.relative_to(project)),'manifest':str(manifest_path.relative_to(project))})
+        service.state['characters']['65']='A'
+        source=project/'sources/recover/0000-input.pdf'
+        source.parent.mkdir(parents=True)
+        import shutil
+        shutil.copyfile(pdf,source)
+        import_scans([source],manifest,project/'scans/recover',180,resume=True)
+        service.state['jobs'].append({'id':'recover','kind':'scan','status':'paused',
+            'payload':{'files':[str(self.root/'unavailable/input.pdf')],
+                       'template':manifest['template_id'],'dpi':180}})
+        service.save()
+        service.resume('recover')
+        service.pool.shutdown(wait=True)
+        self.assertEqual(service.state['jobs'][-1]['status'],'complete',service.state['jobs'][-1])
+        self.assertEqual(len(service.state['samples']),5)
+        self.assertTrue(service.file(service.active('65:1')['file']).exists())
+
 
 if __name__=='__main__': unittest.main()

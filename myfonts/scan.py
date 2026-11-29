@@ -6,11 +6,13 @@ import math
 from pathlib import Path
 import tempfile
 import json
+import shutil
 
 import cv2
 import numpy as np
 from PIL import Image, ImageOps
 import pypdfium2 as pdfium
+import zxingcpp
 
 from .layout import DICTIONARY, decode_payload, write_json
 
@@ -145,6 +147,10 @@ def read_page(image, manifest, scale, fallback):
     for rect in manifest["qr_rects"]:
         box = pixels(rect, scale)
         qr = crop(image, box)
+        decoded = zxingcpp.read_barcodes(qr, formats=zxingcpp.BarcodeFormat.QRCode)
+        if decoded:
+            payloads.update(result.text for result in decoded if result.valid)
+            continue
         try:
             value, _, _ = decoder.detectAndDecode(qr)
             if not value:
@@ -321,7 +327,12 @@ def import_scans(inputs, manifest, output, dpi, recursive=False, fallback=None, 
                             save_image(location / "rectified.png", normalized)
                             samples, calibration = sample_cells(normalized, image, matrix, template_page,
                                                                 manifest, dpi, location)
-                            location.rename(output / result_name)
+                            destination=output/result_name
+                            if destination.exists() and resume:
+                                if destination.resolve().parent != output.resolve():
+                                    raise ValueError('扫描缓存路径无效。')
+                                shutil.rmtree(destination)
+                            location.rename(destination)
                         status = "needs_review" if source_method == "manual" or any(s["flags"] for s in samples) else "imported"
                         row.update(status=status, template_page=number, page_match=source_method, folder=result_name,
                                    geometry=check, calibration=calibration, homography=matrix.tolist(), samples=samples,

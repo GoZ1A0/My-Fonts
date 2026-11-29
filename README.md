@@ -15,7 +15,7 @@
 需要 Windows x64、Python 3.11+、Node.js 和 NSIS。安装依赖后运行 `build.ps1`。构建脚本使用项目内 `.runtime` 作为 Python 依赖目录，并从 `output/tools/nsis-3.11/makensis.exe` 生成安装包。
 
 ```powershell
-python -m pip install --target .runtime -r requirements.txt pyinstaller
+python -m pip install --target .runtime -r requirements-dev.txt
 npm.cmd ci
 .\build.ps1
 ```
@@ -30,5 +30,7 @@ python -m unittest discover -s tests -v
 ## 数据与许可
 
 项目数据库、模板、原扫描、样本修订和字体版本保存在所选项目目录。项目包能在另一位置恢复。首次打开旧 JSON 项目时迁移到 SQLite，原文件保留。参考字体及许可位于 `myfonts/assets`，字表来源见 `CHARSET-SOURCES.txt`。
+
+当前环境对根目录 `.git` 设置了只读权限，本地提交保存在 `output/local-history.git`，工作目录仍为本项目。查看提交可以运行 `git --git-dir=output/local-history.git log --oneline`。
 
 当前安装包面向 Windows x64。真实纸面扫描质量取决于打印浓度、分辨率与纸张平整程度，严重折皱或被裁掉的笔迹需要重新扫描或补写。断墨和越界检测是质量提示，需在校对页确认。

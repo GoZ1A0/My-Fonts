@@ -9,7 +9,10 @@ def manual_rectify(image, manifest, dpi, points):
     if len(source) < 4 or not np.isfinite(source).all() or not np.isfinite(target).all():
         raise ValueError('至少需要四个有效且分散的对应点。')
     matrix, _ = cv2.findHomography(source, target, 0)
-    if matrix is None or cv2.contourArea(cv2.convexHull(source)) < image.size * 0.05:
+    page_area=manifest['width_um']*manifest['height_um']*(dpi/25400)**2
+    if (matrix is None or not np.isfinite(matrix).all() or
+            cv2.contourArea(cv2.convexHull(source)) < image.size * 0.05 or
+            cv2.contourArea(cv2.convexHull(target)) < page_area*.05):
         raise ValueError('控制点不能集中或共线。')
     shape = (round(manifest['width_um'] * dpi / 25400), round(manifest['height_um'] * dpi / 25400))
     normalized = cv2.warpPerspective(image, matrix, shape, borderValue=255)

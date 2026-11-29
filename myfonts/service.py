@@ -185,6 +185,11 @@ class Service:
                             # Approved samples retain priority over later scans.
                         progress(f"第 {row['source_page']} 页 · {row['status']}" + (' · '+row['message'] if row.get('message') else ''))
                 job['report'] = str((folder/'scan-report.json').relative_to(self.root))
+                if (folder/'scan-report.json').exists():
+                    prior=json.loads((folder/'scan-report.json').read_text(encoding='utf-8'))
+                    for row in prior['pages']:
+                        if row.get('samples'):
+                            page_done(row)
                 report = import_scans(sources, manifest, folder, int(payload.get('dpi',300)), resume=True,
                     cancelled=self.events[job['id']].is_set, corrections=corrections, progress=page_done,
                     reference_pdf=self.file(template['pdf']))
