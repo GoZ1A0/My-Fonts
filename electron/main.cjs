@@ -1,4 +1,4 @@
-const {app, BrowserWindow, ipcMain, dialog, shell} = require('electron');
+const {app, BrowserWindow, ipcMain, dialog, shell, Menu} = require('electron');
 const {spawn} = require('node:child_process');
 const path = require('node:path');
 const readline = require('node:readline');
@@ -31,6 +31,7 @@ async function projectRpc(op,args={}){
 }
 
 app.whenReady().then(async () => {
+  Menu.setApplicationMenu(null);
   const engine = app.isPackaged ? path.join(base, 'engine', 'MyFontsEngine.exe') : path.join(base,'dist','MyFontsEngine','MyFontsEngine.exe');
   child = spawn(engine, [], {windowsHide: true, stdio: ['pipe','pipe','pipe'], env: {...process.env, PYTHONUTF8:'1'}});
   child.on('error', error => dialog.showErrorBox('MyFonts 引擎无法启动', error.message));
@@ -44,7 +45,7 @@ app.whenReady().then(async () => {
       const result = JSON.parse(line), waiter = pending.get(result.id);
       if (waiter) {
         pending.delete(result.id);
-        if (result.error) waiter.reject(new Error(result.error)); else waiter.resolve(result.result);
+        if (result.error) {const error=new Error(result.error);error.code=result.error_code;waiter.reject(error);} else waiter.resolve(result.result);
       }
     } catch (error) { console.error(error); }
   });
@@ -81,8 +82,23 @@ app.whenReady().then(async () => {
       return true;
     } finally {preview.destroy();}
   });
-  window = new BrowserWindow({width:1180,height:820,minWidth:480,minHeight:620,title:'MyFonts',show:!process.argv.includes('--smoke-test')&&!process.argv.includes('--acceptance-test'),
+  window = new BrowserWindow({width:1180,height:820,minWidth:480,minHeight:620,frame:false,roundedCorners:true,title:'MyFonts',show:!process.argv.includes('--smoke-test')&&!process.argv.includes('--acceptance-test'),
     backgroundColor:'#f8f9ff', webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+  ipcMain.handle('window-control', (_, action) => {
+    if(action==='minimize') window.minimize();
+    if(action==='maximize') window.isMaximized()?window.unmaximize():window.maximize();
+    if(action==='close') window.close();
+    return {maximized:window.isMaximized()};
+  });
+  const windowState=()=>window.webContents.send('window-state',{maximized:window.isMaximized()});
+  window.on('maximize',windowState); window.on('unmaximize',windowState);
+  let closing=false;
+  window.on('close', event=>{
+    if(closing)return;
+    event.preventDefault();
+    (async()=>{try {const data=await rpc('state');if(data.project)await rpc('close');closing=true;window.close();}
+    catch(error){dialog.showErrorBox('MyFonts',error.message);}})();
+  });
   window.webContents.setWindowOpenHandler(() => ({action:'deny'}));
   window.webContents.on('will-navigate', event => event.preventDefault());
   await window.loadFile(path.join(base,'ui','index.html'));
@@ -127,4 +143,4 @@ app.whenReady().then(async () => {
   }
 });
 app.on('window-all-closed', () => app.quit());
-app.on('before-quit', () => {if(child) child.stdin.end();});
+app.on('will-quit', () => {if(child) child.stdin.end();});

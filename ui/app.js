@@ -1,13 +1,15 @@
 import '@material/web/all.js';
+import {t,locale} from './i18n.js';
+import {setup,openMerge,versionsPage,mountVersionSelect,confirmDialog} from './studio.js';
 
 const api = window.myfonts;
 const $ = id => document.getElementById(id);
 const escape = text => String(text ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const titles = ['模板生成','打印说明','导入扫描','样本校对','字体生成','预览导出'];
+const titles = ['模板生成','打印说明','导入扫描','样本校对','字体生成','预览导出','版本'];
 let state = null, root = '', page = 0, chosen = '', selectedTemplate = '', fingerprint = '', polling = false;
 let previewFont = null, renderEpoch=0;
 const rpc = (op,args={}) => api.rpc(op,args);
-function status(text) {$('status').textContent = text;}
+function status(text) {$('status').textContent = t(text);}
 async function attempt(action) {try {return await action();} catch(error) {status(error.message);}}
 function on(id, action) {const element=$(id); if(element) element.onclick=()=>attempt(action);}
 function button(id,label,kind='outlined') {return `<md-${kind}-button id="${id}">${label}</md-${kind}-button>`;}
@@ -22,7 +24,12 @@ async function refresh(redraw=false) {
   const job=state.jobs.at(-1);
   if(job) status(job.message);
   const signature=JSON.stringify([state.templates.length,state.jobs.map(j=>[j.id,j.status]),state.fonts.length]);
-  if(redraw || signature!==fingerprint){fingerprint=signature;render();}
+  if(!redraw&&!$('settings-panel').hidden)return;
+  if(redraw || signature!==fingerprint){
+    const draft=!redraw?[...$('main').querySelectorAll('input[id],textarea[id],select[id]')].map(e=>({id:e.id,value:e.value,checked:e.checked})):[];
+    fingerprint=signature;render();
+    for(const item of draft){const e=$(item.id);if(e){e.value=item.value;if(e.type==='checkbox')e.checked=item.checked;}}
+  }
   else if($('jobs')) jobs();
 }
 function navigate(index){page=index;render();}
@@ -33,27 +40,32 @@ function render(){
   for(const id of ['create','open','restore','close-project'])$(id).hidden=!state;
   if(!state){homePage();return;}
   $('navigation').innerHTML=titles.map((t,i)=>`<button class="${page===i?'active':''}" data-page="${i}">${t}</button>`).join('');
+  $('navigation').insertAdjacentHTML('beforeend','<div id="nav-versions"></div>');mountVersionSelect();
   document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>navigate(Number(b.dataset.page)));
   $('main').innerHTML=`<h1>${titles[page]}</h1>`;
-  [templatePage,printPage,scanPage,reviewPage,buildPage,exportPage][page]();
+  [templatePage,printPage,scanPage,reviewPage,buildPage,exportPage,versionsPage][page]();
 }
 async function create(){const paths=await api.dialog({properties:['openDirectory','createDirectory']});if(paths?.length){state=await rpc('create',{path:paths[0]});chosen='';selectedTemplate='';reviewSelected.clear();reviewSearch='';reviewFilter='scanned';page=0;await refresh(true);}}
 async function open(){const paths=await api.dialog({properties:['openDirectory']});if(paths?.length){state=await rpc('open',{path:paths[0]});chosen='';selectedTemplate='';reviewSelected.clear();reviewSearch='';reviewFilter='scanned';page=0;await refresh(true);}}
 async function restore(){const paths=await api.dialog({properties:['openFile'],filters:[{name:'MyFonts',extensions:['myfonts']}]});if(!paths?.length)return;const folders=await api.dialog({properties:['openDirectory','createDirectory']});if(!folders?.length)return;state=await rpc('restore',{archive:paths[0],path:folders[0]});chosen='';selectedTemplate='';reviewSelected.clear();reviewSearch='';reviewFilter='scanned';page=0;await refresh(true);}
 on('close-project',async()=>{await rpc('close');state=null;chosen='';reviewSelected.clear();fingerprint='';render();status('');});
 on('create',create);on('open',open);on('restore',restore);
-$('theme').value=localStorage.getItem('theme')||'light';
-document.body.dataset.theme=$('theme').value;
-$('theme').onchange=()=>{document.body.dataset.theme=$('theme').value;localStorage.setItem('theme',$('theme').value);};
+setup({rpc,attempt,refresh,navigate,state:()=>state,confirm:confirmDialog});
 
 function jobArea(){return '<div class="card" id="jobs"></div>';}
+let historyLimit=20;
 function jobs(){
   const area=$('jobs');if(!area)return;
   const labels={complete:'已完成',running:'处理中',queued:'等待',paused:'已暂停',failed:'失败'};
-  area.innerHTML=state.jobs.slice(-8).reverse().map(job=>`<div class="row"><div><span class="pill">${labels[job.status]}</span> <span>${{template:'模板',scan:'扫描',font:'字体',confirm:'样本确认'}[job.kind]}</span><p>${escape(job.message)}</p></div>${job.status==='running'?button('pause-'+job.id,'暂停'):['paused','failed'].includes(job.status)?button('resume-'+job.id,'继续 / 重试'):''}</div>`).join('')||'<small>尚无任务</small>';
+  const row=job=>`<div class="row job-row"><div><span class="pill">${labels[job.status]}</span> <span>${{template:'模板',scan:'扫描',font:'字体',confirm:'样本确认'}[job.kind]}</span><time>${new Date(job.created*1000).toLocaleString(locale())}</time>${job.status!=='complete'?`<p>${escape(job.message)}</p>`:''}${job.status==='complete'?`<details><summary>详情</summary><div data-user>${escape(JSON.stringify(job.result||{...job.payload,text:undefined,snapshot:undefined,items:undefined},null,2))}</div></details>`:''}</div>${job.status==='running'?button('pause-'+job.id,'暂停'):['paused','failed'].includes(job.status)&&!job.version_archived?button('resume-'+job.id,'继续 / 重试'):''}</div>`;
+  const attention=state.jobs.filter(j=>j.status!=='complete'&&!j.version_archived).reverse(),history=state.jobs.filter(j=>j.status==='complete'||j.version_archived).reverse();
+  area.innerHTML=attention.map(row).join('')+`<details id="job-history" ${localStorage.getItem('history-open')==='true'?'open':''}><summary>操作记录 <span>${history.length}</span></summary>${history.slice(0,historyLimit).map(row).join('')}${history.length>historyLimit?button('history-more','加载更多'):''}</details>`;
+  $('job-history').ontoggle=()=>localStorage.setItem('history-open',String($('job-history').open));
+  on('history-more',()=>{historyLimit+=20;jobs();});
   state.jobs.forEach(job=>{on('pause-'+job.id,()=>rpc('pause',{id:job.id}));on('resume-'+job.id,async()=>{await rpc('resume',{id:job.id});await refresh(true);});});
 }
 function templatePage(){
+  $('main').insertAdjacentHTML('beforeend',`<div class="workspace-tools">${button('merge-open','扩充字符 / 合并模板')}</div>`);on('merge-open',openMerge);
   const cfg=state.template_config||{}, defaults={text:state.target?.text||'永人山水火木中你我手写字体国好A7。，',paper:'A4',mode:'blank',reference:'NotoSansCJKsc-Regular.otf',rows:5,cols:3,margin:24,preset:'custom',scope_action:'keep',...cfg};
   $('main').insertAdjacentHTML('beforeend',`<section class="card template-config"><div class="controls"><label>字符集<select id="preset"><option value="custom">自定义</option><option value="3500">常用 3500</option><option value="7000">通用 7000</option><option value="gb2312">GB2312</option><option value="ascii">ASCII</option><option value="digits">数字</option><option value="punctuation">标点</option></select></label>${button('text-file','导入文本')}<label>工程字集<select id="scope-action"><option value="keep">保持目标字集</option><option value="replace">替换目标字集</option><option value="append">追加字符</option></select></label></div><textarea id="characters" aria-label="书写字符"></textarea><div class="controls"><label>纸张<select id="paper"><option>A4</option><option>Letter</option></select></label><label>模式<select id="mode"><option value="blank">空白</option><option value="copy">临摹</option><option value="trace">描红</option></select></label><label>参考字体<select id="reference"><option value="NotoSansCJKsc-Regular.otf">思源黑体</option><option value="NotoSerifCJKsc-Regular.otf">思源宋体</option></select></label><label>字符组行数<input id="rows" type="number" min="1" max="15"></label><label>字符组列数<input id="cols" type="number" min="1" max="10"></label><label>边距 mm<input id="margin" type="number" min="24" max="50"></label></div><div id="template-error" class="field-error" role="alert"></div><div class="actions"><label>预览范围<select id="preview-scope"><option value="normal">普通模板</option><option value="missing">缺位补写</option></select></label>${button('generate','生成模板 PDF','filled')}<span id="char-count"></span></div></section><section class="card paper-card"><div class="row"><h2>模板预览</h2><div class="controls">${button('prev-paper','上一页')}<label class="page-jump"><input id="paper-page" type="number" min="1" value="1" aria-label="预览页码"><span id="paper-total">/ 0</span></label>${button('next-paper','下一页')}<select id="paper-zoom" aria-label="预览缩放"><option value="page">适合页面</option><option value="width">适合宽度</option><option value="150">150%</option><option value="200">200%</option></select></div></div><div id="paper-status" role="status"></div><div id="paper-viewport" class="paper-viewport" data-zoom="page"><img id="paper-image" alt="模板纸张预览" hidden><div id="paper-empty">正在生成预览</div></div></section>${jobArea()}`);
   for(const id of ['paper','mode','reference','rows','cols','margin','preset'])$(id).value=defaults[id];
@@ -87,10 +99,10 @@ function printPage(){
 }
 function templateOptions(){return state.templates.map(t=>`<option value="${t.id}">${t.id.slice(0,10)} · ${t.pages} 页${t.missing?' · 补写':''}</option>`).join('');}
 function scanPage(){
-  $('main').insertAdjacentHTML('beforeend',`<section class="card"><div class="controls"><label>模板<select id="scan-template">${templateOptions()}</select></label><label>DPI<input id="dpi" type="number" min="180" max="450" value="300"></label></div><div class="actions">${button('import-files','导入 PDF / 图片','filled')}${button('import-folder','导入文件夹')}${button('manual','手动页面矫正')}</div></section>${jobArea()}<section class="card"><label class="auto-setting"><input id="import-auto-confirm" type="checkbox" ${state.settings?.auto_confirm?'checked':''}>导入后自动确认合格样本</label></section><section class="card"><h2>扫描结果</h2><div id="reports"></div></section>`);
+  $('main').insertAdjacentHTML('beforeend',`<section class="card"><div class="controls"><label>模板<select id="scan-template">${templateOptions()}</select></label><label>重叠样本<select id="overlap-policy"><option value="keep">保留已确认样本</option><option value="new">作为新版本导入</option></select></label><label>DPI<input id="dpi" type="number" min="180" max="450" value="300"></label></div><div class="actions">${button('import-files','导入 PDF / 图片','filled')}${button('import-folder','导入文件夹')}${button('manual','手动页面矫正')}</div></section>${jobArea()}<section class="card"><label class="auto-setting"><input id="import-auto-confirm" type="checkbox" ${state.settings?.auto_confirm?'checked':''}>导入后自动确认合格样本</label></section><section class="card"><h2>扫描结果</h2><div id="reports"></div></section>`);
   $('import-auto-confirm').onchange=()=>attempt(async()=>{state=await rpc('settings',{auto_confirm:$('import-auto-confirm').checked});});
   if(selectedTemplate&&state.templates.some(t=>t.id===selectedTemplate))$('scan-template').value=selectedTemplate;
-  const start=async folder=>{const paths=await api.dialog({properties:folder?['openDirectory']:['openFile','multiSelections'],filters:folder?undefined:[{name:'扫描件',extensions:['pdf','png','jpg','jpeg','tif','tiff']}]});if(!paths.length)return;const files=folder?await rpc('folder_files',{path:paths[0]}):paths;selectedTemplate=$('scan-template').value;await rpc('start',{kind:'scan',payload:{files,template:selectedTemplate,dpi:Number($('dpi').value)}});await refresh(true);};
+  const start=async folder=>{const paths=await api.dialog({properties:folder?['openDirectory']:['openFile','multiSelections'],filters:folder?undefined:[{name:'扫描件',extensions:['pdf','png','jpg','jpeg','tif','tiff']}]});if(!paths.length)return;const files=folder?await rpc('folder_files',{path:paths[0]}):paths;selectedTemplate=$('scan-template').value;await rpc('start',{kind:'scan',payload:{files,template:selectedTemplate,dpi:Number($('dpi').value),overlap_policy:$('overlap-policy').value}});await refresh(true);};
   on('import-files',()=>start(false));on('import-folder',()=>start(true));on('manual',calibrate);jobs();
   $('reports').innerHTML=state.jobs.filter(j=>j.kind==='scan').map(j=>`<div class="row"><div>${escape(j.message)}</div>${j.report?button('report-'+j.id,'打开报告'):''}</div>`).join('')||'<small>尚无扫描件</small>';
   state.jobs.filter(j=>j.report).forEach(j=>on('report-'+j.id,()=>api.open(j.report)));
@@ -163,7 +175,7 @@ function buildPage(){
 }
 async function exportFile(source,extension){const destination=await api.dialog({save:true,defaultPath:source.split(/[\\/]/).at(-1),filters:[{name:extension.toUpperCase(),extensions:[extension]}]});if(destination){await rpc('export',{kind:'file',source,destination});status('已导出');}}
 function exportPage(){
-  $('main').insertAdjacentHTML('beforeend',`<section class="card"><div class="controls"><label>字体版本<select id="font-version">${state.fonts.map(f=>`<option value="${f.id}">${escape(f.family)} · ${new Date(f.created*1000).toLocaleString()}</option>`).join('')}</select></label><label>变体<select id="variant"><option value="calt">上下文轮换</option><option value="default">默认</option><option value="random">随机</option>${[2,3,4,5].map(i=>`<option value="${i}">样本 ${i}</option>`).join('')}</select></label><label>字号<input type="number" id="font-size" value="48" min="12" max="120"></label>${button('shuffle','换一组')}</div><textarea id="preview-text" rows="3" aria-label="预览文本" style="margin-top:16px">人人人人人人\n永人山水 My Handwriting 0123456789</textarea><div id="preview" class="preview"></div><div class="actions">${button('preview-pdf','导出预览 PDF')}</div></section><section class="card" id="font-files"></section><section class="card"><div class="actions">${button('project-export','导出项目包')}${button('samples-export','导出样本包')}${button('logs-export','导出日志')}</div><p>桌面安装使用 TTF / OTF。网页使用 WOFF2。应用内开启上下文替换，可使用轮换写法。</p></section>`);
+  $('main').insertAdjacentHTML('beforeend',`<section class="card"><div class="controls"><label>字体版本<select id="font-version">${state.fonts.map(f=>`<option value="${f.id}">${escape(f.family)} · ${new Date(f.created*1000).toLocaleString(locale())}</option>`).join('')}</select></label><label>变体<select id="variant"><option value="calt">上下文轮换</option><option value="default">默认</option><option value="random">随机</option>${[2,3,4,5].map(i=>`<option value="${i}">样本 ${i}</option>`).join('')}</select></label><label>字号<input type="number" id="font-size" value="48" min="12" max="120"></label>${button('shuffle','换一组')}</div><textarea id="preview-text" rows="3" aria-label="预览文本" style="margin-top:16px">人人人人人人\n永人山水 My Handwriting 0123456789</textarea><div id="preview" class="preview"></div><div class="actions">${button('preview-pdf','导出预览 PDF')}</div></section><section class="card" id="font-files"></section><section class="card"><div class="actions">${button('project-export','导出项目包')}${button('samples-export','导出样本包')}${button('logs-export','导出日志')}</div></section>`);
   if(state.fonts.length)$('font-version').value=state.fonts.at(-1).id;
   const load=async()=>{
     const font=state.fonts.find(f=>f.id===$('font-version').value);
@@ -172,7 +184,7 @@ function exportPage(){
     const url=await rpc('asset',{path:file});
     if(previewFont)document.fonts.delete(previewFont);
     previewFont=await new FontFace('MyFontsPreview',`url(${url})`).load();document.fonts.add(previewFont);
-    $('font-files').innerHTML=font.files.map((f,i)=>`<div class="row"><span>${escape(f.split(/[\\/]/).at(-1))}</span>${button('font-file-'+i,'导出')}</div>`).join('');
+    $('font-files').innerHTML=font.files.map((f,i)=>`<div class="row"><span data-user>${escape(f.split(/[\\/]/).at(-1))}</span>${button('font-file-'+i,'导出')}</div>`).join('');
     font.files.forEach((f,i)=>on('font-file-'+i,()=>exportFile(f,f.split('.').at(-1))));paint();
   };
   const paint=()=>{
@@ -243,6 +255,6 @@ async function homePage(){
   const homeAction=fn=>async()=>{try{await fn();}catch(error){if($('home-error'))$('home-error').textContent=error.message;else status(error.message);}};
   on('welcome-create',homeAction(create));on('welcome-open',homeAction(open));on('add-existing',homeAction(open));on('welcome-restore',homeAction(restore));
   const records=await api.recent('list');if(state||!$('recent-projects'))return;
-  $('recent-projects').innerHTML=records.map((r,i)=>`<div class="recent-row"><button class="recent-open" data-recent="${i}" ${r.available?'':'disabled'}><strong>${escape(r.name)}</strong><span title="${escape(r.path)}">${escape(r.path)}</span><time>${r.available?new Date(r.opened).toLocaleString():'目录不可用'}</time></button><div class="actions">${button('copy-recent-'+i,'复制目录','text')}${!r.available?button('locate-recent-'+i,'重新定位'):''}${button('remove-recent-'+i,'移除','text')}</div></div>`).join('')||'<div class="empty-result">暂无工程</div>';
+  $('recent-projects').innerHTML=records.map((r,i)=>`<div class="recent-row"><button class="recent-open" data-recent="${i}" ${r.available?'':'disabled'}><strong>${escape(r.name)}</strong><span title="${escape(r.path)}">${escape(r.path)}</span><time>${r.available?new Date(r.opened).toLocaleString(locale()):'目录不可用'}</time></button><div class="actions">${button('copy-recent-'+i,'复制目录','text')}${!r.available?button('locate-recent-'+i,'重新定位'):''}${button('remove-recent-'+i,'移除','text')}</div></div>`).join('')||'<div class="empty-result">暂无工程</div>';
   records.forEach((r,i)=>{const el=document.querySelector(`[data-recent="${i}"]`);el.onclick=homeAction(async()=>{state=await rpc('open',{path:r.path});chosen='';selectedTemplate='';page=0;reviewFilter='scanned';reviewSearch='';reviewSelected.clear();await refresh(true);});on('copy-recent-'+i,()=>api.recent('copy',r.path));on('remove-recent-'+i,async()=>{await api.recent('remove',r.path);await homePage();});on('locate-recent-'+i,homeAction(async()=>{const paths=await api.dialog({properties:['openDirectory']});if(paths?.length){state=await rpc('open',{path:paths[0]});await api.recent('remove',r.path);page=0;await refresh(true);}}));});
 }
