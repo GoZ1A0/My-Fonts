@@ -104,7 +104,7 @@ class RecoveryGeometryTests(unittest.TestCase):
 
     def test_deleted_slot_is_included_in_supplement_template(self):
         service=Service();service.open(self.root/'supplement',True)
-        service.state['characters']['65']='A'
+        service.set_scope('A')
         for slot in range(1,6):
             service.state['samples'][f'65:{slot}']=[{'file':'placeholder.png','approved':True,'flags':[]}]
         service.sample({'action':'delete','key':'65:3'})

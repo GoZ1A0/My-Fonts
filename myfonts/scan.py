@@ -1,3 +1,4 @@
+from .quality import inspect_ink
 from contextlib import closing
 from functools import lru_cache
 import hashlib
@@ -216,26 +217,22 @@ def sample_cells(normalized, original, matrix, page, manifest, dpi, location):
             samples.append(sample)
             if not box_within_source(box, inverse, original.shape):
                 flags.append("cropped")
-                continue
+                x0,y0,x1,y1 = box
+                points = cv2.perspectiveTransform(np.float32([[[x0,y0],[x1-1,y0],[x1-1,y1-1],[x0,y1-1]]]), inverse)[0]
+                sides = [name for name,test in [('左',(points[:,0]<0).any()),('右',(points[:,0]>=original.shape[1]).any()),
+                         ('上',(points[:,1]<0).any()),('下',(points[:,1]>=original.shape[0]).any())] if test] if np.isfinite(points).all() else ['定位异常']
+                sample['quality'] = [{'flag':'cropped','reason':'槽位反投影超出原扫描覆盖范围。', 'sides':sides,
+                    'regions':[], 'suggestion':'保留完整页边后重扫，或重新裁切导入。', 'rules':'image-quality-2'}]
             raw = crop(normalized, box)
             ink = raw < threshold
             count = int(np.count_nonzero(ink))
-            edge = max(2, round(400 * scale))
-            near_edge = (ink[:edge].any() or ink[-edge:].any() or ink[:, :edge].any() or ink[:, -edge:].any())
-            if count < max(6, round(0.0004 * raw.size)):
-                flags.append("blank_or_very_pale")
-            elif near_edge:
-                flags.append("touches_writing_edge")
-            if count > 60:
-                components, _, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8))
-                substantive = int(np.count_nonzero(stats[1:, cv2.CC_STAT_AREA] >= 5))
-                closed=cv2.morphologyEx(ink.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3,3),np.uint8))
-                joined,_,joined_stats,_=cv2.connectedComponentsWithStats(closed)
-                remaining=int(np.count_nonzero(joined_stats[1:,cv2.CC_STAT_AREA]>=5))
-                if substantive >= 3 and substantive-remaining >= 2:
-                    flags.append('possible_ink_break')
+            evidence = sample.get('quality', []) + inspect_ink(raw, dpi, threshold)
             if bad_print and manifest["mode"] != "blank":
-                flags.append("printed_guides_may_overlap_ink")
+                evidence.append({'flag':'printed_guides_may_overlap_ink','reason':'页面灰阶校准显示印刷参考与手写墨迹区分度不足。',
+                                 'regions':[], 'suggestion':'对照原图与提取笔迹；这是页面级风险。', 'rules':'image-quality-2'})
+            flags[:] = list(dict.fromkeys([*flags, *(item['flag'] for item in evidence)]))
+            sample['quality'] = evidence
+            sample['rules'] = 'image-quality-2'
             stem = f"{char['index']:05d}-U{char['codepoint']:04X}-{slot}"
             raw_name, mask_name = f"{stem}.png", f"{stem}-ink.png"
             save_image(location / raw_name, raw)
