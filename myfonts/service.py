@@ -22,11 +22,14 @@ from .template import generate, ASSETS
 from .scan import import_scans, page_images
 from .fontbuild import build_fonts
 from .review import ReviewMixin
+from .merge import MergeMixin, PRESETS
+from .versions import VersionMixin
+from .errors import ERROR_CODES
 from .quality import inspect_ink
 from .template_preview import preview
 
 
-class Service(ReviewMixin):
+class Service(ReviewMixin, MergeMixin, VersionMixin):
     def __init__(self):
         self.root = None
         self.state = None
@@ -92,6 +95,7 @@ class Service(ReviewMixin):
                 job['status'] = 'paused'
                 job['message'] = '已恢复检查点，可继续任务'
         self.save()
+        if not self.state.get('version_head'): self.version_commit('初始版本', 'initial')
         return self.snapshot()
 
     def log(self, message):
@@ -115,6 +119,7 @@ class Service(ReviewMixin):
 
     def resume(self, identifier):
         job = next(j for j in self.state['jobs'] if j['id'] == identifier)
+        if job.get('version_archived'): raise ValueError('该任务属于历史版本，请重新创建任务。')
         if job['status'] not in {'queued','paused','failed'}:
             raise ValueError('任务当前无法继续。')
         if any(j['id'] != identifier and j['status'] in {'running','queued'} for j in self.state['jobs']):
@@ -195,6 +200,10 @@ class Service(ReviewMixin):
                                 'attribution_clear': row.get('page_match') != 'manual', 'manual_unreviewed': row.get('page_match') == 'manual'}
                             versions = self.state['samples'].setdefault(key, [])
                             if not any(v.get('file') == revision['file'] for v in versions):
+                                current = self.active(key)
+                                if template.get('imported') and current and current.get('approved') and payload.get('overlap_policy', 'keep') == 'keep':
+                                    revision['deleted'] = True
+                                    revision['preserved_import'] = True
                                 versions.append(revision)
                             self.state['characters'][str(sample['codepoint'])] = sample['character']
                         progress(f"第 {row['source_page']} 页 · {row['status']}" + (' · '+row['message'] if row.get('message') else ''))
@@ -233,6 +242,7 @@ class Service(ReviewMixin):
             else:
                 raise ValueError('未知任务类型。')
             job.update(status='complete', message=result_message if job['kind']=='confirm' else '已完成')
+            self.version_commit({'template':'生成模板','scan':'导入扫描','confirm':'样本确认','font':'生成字体'}[job['kind']],job['kind'])
         except InterruptedError:
             job.update(status='paused', message='已暂停，已完成页面已保存')
         except Exception as error:
@@ -335,6 +345,7 @@ class Service(ReviewMixin):
         args = args or {}
         if self.state and any(j['status'] in {'running','queued'} for j in self.state['jobs']) and op in {'sample','restore','create','open'}:
             raise ValueError('请先暂停或等待当前任务。')
+        if op=='licenses': return '\n\n'.join(p.read_text(encoding='utf-8') for p in ASSETS.glob('OFL-*.txt'))
         if op=='text_file':
             path=Path(args['path'])
             if path.stat().st_size>4_000_000: raise ValueError('文本文件超过 4 MB。')
@@ -397,6 +408,14 @@ class Service(ReviewMixin):
             self.pool = ThreadPoolExecutor(max_workers=1)
             self.events = {}
             return True
+        if op=='versions': return self.version_list()
+        if op=='version_commit':
+            if any(j['status'] in {'running','queued'} for j in self.state['jobs']): raise ValueError('请等待或暂停当前任务。')
+            return self.version_commit(args.get('label') or '保存版本')
+        if op=='version_checkout': return self.version_checkout(args['id'])
+        if op=='symbol_presets': return PRESETS
+        if op=='merge_preview': return self.merge_preview(args)
+        if op=='merge_apply': return self.merge_apply(args)
         if op=='review': return self.review_data()
         if op=='template_config':
             self.state['template_config'] = {k:v for k,v in args['config'].items() if k not in {'missing','page'}}
@@ -467,7 +486,7 @@ def main():
             result=service.dispatch(request['op'],request.get('args',{}))
             response={'id':request['id'],'result':result}
         except Exception as error:
-            response={'id':request.get('id') if 'request' in locals() else None,'error':str(error)}
+            response={'id':request.get('id') if 'request' in locals() else None,'error':str(error),'error_code':getattr(error,'code',ERROR_CODES.get(str(error),'operation_failed'))}
         print(json.dumps(response,ensure_ascii=False),flush=True)
     for event in service.events.values(): event.set()
     service.pool.shutdown(wait=True)

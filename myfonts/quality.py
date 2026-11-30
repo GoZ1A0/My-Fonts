@@ -16,7 +16,7 @@ def inspect_ink(raw, dpi=300, threshold=180):
     for i in range(1,n):
         if stats[i,cv2.CC_STAT_AREA] >= minimum: substantive |= labels==i
     evidence=[]
-    if count < max(6,round(.0004*raw.size)):
+    if count < max(4,round(.000025*raw.size)):
         evidence.append(dict(flag='blank_or_very_pale', reason='阈值分割后有效笔迹不足。', regions=[[0,0,w,h]],
                              suggestion='对照原图；调整提取阈值，或补写。', ink_pixels=count, threshold=threshold))
     else:

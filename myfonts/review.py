@@ -54,7 +54,7 @@ class ReviewMixin:
             if key not in self._read_cache:
                 with Image.open(path) as image:
                     pixels = np.array(image.convert('L'))
-                self._read_cache[key] = int(np.count_nonzero(pixels < 180)) >= max(6, round(pixels.size * .0004))
+                self._read_cache[key] = int(np.count_nonzero(pixels < 180)) >= max(4, round(pixels.size * .000025))
             return self._read_cache[key] if ink else True
         except (OSError, ValueError, KeyError):
             return False
