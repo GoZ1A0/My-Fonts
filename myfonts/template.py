@@ -178,6 +178,14 @@ def paint_cell(canvas, font, char, index, cell, manifest):
         canvas.setDash()
 
 
+def paint_page(canvas, font, manifest, page):
+    paint_registration(canvas, manifest, page)
+    paint_labels(canvas, manifest, page)
+    for entry in page["characters"]:
+        for cell in [entry["reference_cell"], *entry["cells"]]:
+            paint_cell(canvas, font, entry["text"], entry["index"], cell, manifest)
+
+
 def generate(output, text, paper="A4", rows=5, cols=3, margin=24_000, mode="blank", font_path=None, progress=None, charset='custom'):
     selected_font = Path(font_path) if font_path else FONT_PATH
     if not (ASSETS / "OFL-NotoCJK.txt").is_file():
@@ -208,11 +216,7 @@ def generate(output, text, paper="A4", rows=5, cols=3, margin=24_000, mode="blan
             for page in manifest["pages"]:
                 if progress:
                     progress(f"模板第 {page['page_no']} / {page['page_count']} 页")
-                paint_registration(canvas, manifest, page)
-                paint_labels(canvas, manifest, page)
-                for entry in page["characters"]:
-                    for cell in [entry["reference_cell"], *entry["cells"]]:
-                        paint_cell(canvas, font, entry["text"], entry["index"], cell, manifest)
+                paint_page(canvas, font, manifest, page)
                 canvas.showPage()
             canvas.save()
             with temporary_pdf.open("rb") as stream:

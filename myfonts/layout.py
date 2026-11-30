@@ -66,7 +66,7 @@ def decode_payload(payload):
     return template_id, int(page, 36), geometry
 
 
-def make_manifest(text, paper, rows, cols, margin, mode, reference):
+def make_manifest(text, paper, rows, cols, margin, mode, reference, preview_page=None):
     width, height = PAPERS[paper]
     if not 1 <= rows <= 15 or not 1 <= cols <= 10:
         raise ValueError("行列数超出范围。")
@@ -93,7 +93,9 @@ def make_manifest(text, paper, rows, cols, margin, mode, reference):
                 "markers": markers, "qr_rects": qr_rects, "calibration_rects": calibration, "pages": []}
     cell_width, cell_height = side + 2 * frame, side + 2 * frame + label
     capacity = rows * cols
-    for first in range(0, len(chars), capacity):
+    total_pages = (len(chars) + capacity - 1) // capacity
+    starts = range(0, len(chars), capacity) if preview_page is None else ([min(max(1, preview_page), total_pages)*capacity-capacity] if total_pages else [])
+    for first in starts:
         page_chars = []
         for position, char in enumerate(chars[first:first + capacity]):
             group_row, group_col = divmod(position, cols)
@@ -108,11 +110,11 @@ def make_manifest(text, paper, rows, cols, margin, mode, reference):
                               "label_rect": [x + frame, y, side, label]})
             page_chars.append({"index": first + position + 1, "text": char, "codepoint": ord(char),
                                "reference_cell": boxes[0], "cells": boxes[1:]})
-        manifest["pages"].append({"page_no": len(manifest["pages"]) + 1,
+        manifest["pages"].append({"page_no": first // capacity + 1,
                                   "character_range": [first + 1, first + len(page_chars)],
                                   "characters": page_chars})
     for page in manifest["pages"]:
-        page["page_count"] = len(manifest["pages"])
+        page["page_count"] = total_pages
     manifest["geometry_sha256"] = geometry_digest(manifest)
     return manifest
 

@@ -21,9 +21,12 @@ from .layout import load_manifest, write_json, geometry_digest
 from .template import generate, ASSETS
 from .scan import import_scans, page_images
 from .fontbuild import build_fonts
+from .review import ReviewMixin
+from .quality import inspect_ink
+from .template_preview import preview
 
 
-class Service:
+class Service(ReviewMixin):
     def __init__(self):
         self.root = None
         self.state = None
@@ -47,7 +50,7 @@ class Service:
             return json.loads(json.dumps(self.state)) if self.state else None
 
     def open(self, path, create=False):
-        if self.state and any(j['status'] == 'running' for j in self.state['jobs']):
+        if self.state and any(j['status'] in {'running','queued'} for j in self.state['jobs']):
             raise ValueError('请先暂停当前项目的任务。')
         root = Path(path).resolve()
         root.mkdir(parents=True, exist_ok=True)
@@ -83,6 +86,7 @@ class Service:
                 if state['schema_version'] != 2:
                     raise ValueError('不支持的项目版本。')
         self.root, self.state = root, state
+        self.migrate_scope()
         for job in state['jobs']:
             if job['status'] in {'running','queued'}:
                 job['status'] = 'paused'
@@ -123,20 +127,20 @@ class Service:
             job['status'] = 'running'
             self.save()
             payload = job['payload']
+            last_progress = [0.]
             def progress(message):
                 if self.events[job['id']].is_set():
                     raise InterruptedError('任务已暂停')
                 job['message'] = message
-                self.save()
+                if time.monotonic() - last_progress[0] > .15:
+                    self.save()
+                    last_progress[0] = time.monotonic()
             if job['kind'] == 'template':
                 directory = self.root / 'templates' / job['id']
                 directory.mkdir(parents=True, exist_ok=True)
                 chars = payload['text']
                 if payload.get('missing'):
-                    chars = ''.join(chr(int(cp)) for cp, ch in self.state['characters'].items()
-                                    if any(self.active(f'{cp}:{i}') is None or
-                                           'blank_or_very_pale' in self.active(f'{cp}:{i}').get('flags',[])
-                                           for i in range(1,6)))
+                    chars = self.missing_text()
                 if not chars.strip():
                     raise ValueError('没有需要书写的字符。')
                 progress('生成打印模板')
@@ -150,6 +154,11 @@ class Service:
                           'mode': manifest['mode'], 'created': time.time(), 'missing': payload.get('missing',False)}
                 with self.lock:
                     self.state['templates'].append(record)
+                    if not payload.get('missing'):
+                        action = payload.get('scope_action', 'keep')
+                        if not self.target_codes() or action in {'replace','append'}:
+                            self.set_scope(chars, action if action != 'keep' else 'replace', payload.get('preset','custom'))
+                        self.state['template_config'] = {k:v for k,v in payload.items() if k != 'missing'}
                     for page in manifest['pages']:
                         for ch in page['characters']:
                             self.state['characters'][str(ch['codepoint'])] = ch['text']
@@ -181,11 +190,13 @@ class Service:
                             revision = {**sample, 'id': uuid.uuid4().hex, 'approved': False,
                                 'file': str((folder/row['folder']/sample['mask']).relative_to(self.root)),
                                 'raw_file': str((folder/row['folder']/sample['raw']).relative_to(self.root)),
-                                'template': template['id'], 'source_page': row['source_page'], 'job': job['id']}
+                                'template': template['id'], 'source_page': row['source_page'], 'job': job['id'],
+                                'scan_origin': True, 'geometry_passed': bool(row.get('geometry')),
+                                'attribution_clear': row.get('page_match') != 'manual', 'manual_unreviewed': row.get('page_match') == 'manual'}
                             versions = self.state['samples'].setdefault(key, [])
                             if not any(v.get('file') == revision['file'] for v in versions):
                                 versions.append(revision)
-                            # Approved samples retain priority over later scans.
+                            self.state['characters'][str(sample['codepoint'])] = sample['character']
                         progress(f"第 {row['source_page']} 页 · {row['status']}" + (' · '+row['message'] if row.get('message') else ''))
                 job['report'] = str((folder/'scan-report.json').relative_to(self.root))
                 if (folder/'scan-report.json').exists():
@@ -196,10 +207,16 @@ class Service:
                 report = import_scans(sources, manifest, folder, int(payload.get('dpi',300)), resume=True,
                     cancelled=self.events[job['id']].is_set, corrections=corrections, progress=page_done,
                     reference_pdf=self.file(template['pdf']))
+                if self.state['settings'].get('auto_confirm'):
+                    job['payload']['items'] = [item for item in self.confirmation_items(self.target_codes()) if (self.active(item['key']) or {}).get('job') == job['id']]
+                    job['payload']['method'] = 'auto'
+                    self.confirm_batch(job, progress)
                 job['report'] = str((folder/'scan-report.json').relative_to(self.root))
                 failures = [row for row in report['pages'] if row['status']=='failed']
                 if failures:
                     raise ValueError('；'.join(row['message'] for row in failures))
+            elif job['kind'] == 'confirm':
+                result_message = self.confirm_batch(job, progress)
             elif job['kind'] == 'font':
                 snapshot = payload['snapshot']
                 selected = {int(cp): [self.file(p) for p in paths] for cp, paths in snapshot.items()}
@@ -215,7 +232,7 @@ class Service:
                     'snapshot':snapshot, 'files':[str((directory/f).relative_to(self.root)) for f in files]})
             else:
                 raise ValueError('未知任务类型。')
-            job.update(status='complete', message='已完成')
+            job.update(status='complete', message=result_message if job['kind']=='confirm' else '已完成')
         except InterruptedError:
             job.update(status='paused', message='已暂停，已完成页面已保存')
         except Exception as error:
@@ -231,15 +248,15 @@ class Service:
         last_deleted=next((i for i in range(len(versions)-1,-1,-1) if versions[i].get('tombstone')),-1)
         versions=versions[last_deleted+1:]
         valid = [v for v in versions if not v.get('deleted')]
-        approved = [v for v in valid if v.get('approved')]
-        return (approved or valid)[-1] if valid else None
+        return valid[-1] if valid else None
 
     def sample(self, args):
         key = args['key']
         current = self.active(key)
         if args['action']=='approve':
-            if current:
-                current['approved'] = True
+            if not self.usable(current, True):
+                raise ValueError('样本缺失或无有效笔迹，请编辑或补写。')
+            self.approve_version(current, 'manual', uuid.uuid4().hex)
         elif args['action']=='delete':
             self.state['samples'].setdefault(key,[]).append({'tombstone':True,'id':uuid.uuid4().hex})
         elif args['action']=='undo':
@@ -264,8 +281,13 @@ class Service:
             folder.mkdir(exist_ok=True)
             path = folder/(uuid.uuid4().hex+'.png')
             image.save(path)
+            evidence = inspect_ink(np.array(image))
             self.state['samples'].setdefault(key,[]).append({'id':uuid.uuid4().hex,'file':str(path.relative_to(self.root)),
-                'approved':True,'flags':[],'source':'editor','key':key})
+                'approved':False,'flags':[e['flag'] for e in evidence], 'quality':evidence, 'rules':'image-quality-2','source':'editor','key':key,
+                'scan_origin': bool(current and (current.get('template') or current.get('scan_origin'))),
+                'template': (current or {}).get('template'), 'raw_file': (current or {}).get('raw_file'),
+                'parent_version': (current or {}).get('id'), 'geometry_passed': False,
+                'quality_history': (current or {}).get('quality', []), 'manual_unreviewed': True})
         else:
             raise ValueError('未知样本操作。')
         self.save()
@@ -295,6 +317,7 @@ class Service:
                 else:
                     index = {}
                     for key in self.state['samples']:
+                        if key.split(':')[0] not in self.target_codes(): continue
                         current = self.active(key)
                         if current:
                             name = 'samples/'+key.replace(':','-')+'.png'
@@ -308,7 +331,8 @@ class Service:
         self.save()
         return str(destination)
 
-    def dispatch(self, op, args):
+    def dispatch(self, op, args=None):
+        args = args or {}
         if self.state and any(j['status'] in {'running','queued'} for j in self.state['jobs']) and op in {'sample','restore','create','open'}:
             raise ValueError('请先暂停或等待当前任务。')
         if op=='text_file':
@@ -362,9 +386,37 @@ class Service:
         if op=='template_info':
             template=next(t for t in self.state['templates'] if t['id']==args['id'])
             return load_manifest(self.file(template['manifest']))
+        if op=='state': return {'project':self.snapshot(),'root':str(self.root) if self.root else ''}
         if not self.root:
             raise ValueError('请打开项目。')
         if op=='state': return {'project':self.snapshot(),'root':str(self.root)}
+        if op=='close':
+            for event in self.events.values(): event.set()
+            self.pool.shutdown(wait=True)
+            self.save()
+            self.root = self.state = None
+            self.pool = ThreadPoolExecutor(max_workers=1)
+            self.events = {}
+            return True
+        if op=='review': return self.review_data()
+        if op=='template_config':
+            self.state['template_config'] = {k:v for k,v in args['config'].items() if k not in {'missing','page'}}
+            self.save()
+            return True
+        if op=='template_preview':
+            config = dict(args)
+            if config.get('missing'): config['text'] = self.missing_text()
+            return preview(config)
+        if op=='settings':
+            self.state['settings']['auto_confirm'] = bool(args.get('auto_confirm'))
+            self.save()
+            return self.snapshot()
+        if op=='scope':
+            if any(j['status'] in {'running','queued'} for j in self.state['jobs']): raise ValueError('请先暂停当前任务。')
+            self.set_scope(args['text'], args.get('mode','replace'), args.get('preset','custom'))
+            self.save()
+            return self.snapshot()
+        if op=='undo_batch': return self.undo_batch(args['id'])
         if op=='asset': return self.asset(args['path'])
         if op=='logs':
             write_json(Path(args['destination']),self.state['log'])
@@ -375,15 +427,26 @@ class Service:
                 raise ValueError('请等待任务结束后导出。')
             return self.export(args)
         if op=='start':
+            if args['kind']=='confirm':
+                args['payload']['items'] = self.confirmation_items(args['payload'].get('codes',[]))
+            if args['kind']=='template':
+                p = args['payload']
+                text = self.missing_text() if p.get('missing') else p['text']
+                preview({**p, 'text':text, 'metadata_only':True})
+                chars, _ = __import__('myfonts.layout', fromlist=['characters']).characters(text)
+                if not chars: raise ValueError('没有需要书写的字符。')
+                if self.target_codes() and not p.get('missing') and p.get('scope_action','keep') == 'keep' and any(str(ord(c)) not in self.target_codes() for c in chars):
+                    raise ValueError('包含工程范围外字符，请选择替换或追加目标字集。')
             if args['kind']=='font':
                 selected={}
                 missing=[]
-                for cp in self.state['characters']:
+                for cp in self.target_codes():
                     slots=[self.active(f'{cp}:{i}') for i in range(1,6)]
-                    if any(v is None or not v.get('approved') for v in slots): missing.append(cp)
+                    if any(not self.usable(v, True) or not v.get('approved') for v in slots): missing.append(cp)
                     else: selected[cp]=[v['file'] for v in slots]
                 if missing and not args['payload'].get('subset'):
                     raise ValueError(f'{len(missing)} 个字符尚未补齐并确认五个样本。')
+                if not selected: raise ValueError('没有已确认的完整字符可生成字体。')
                 args['payload']['snapshot']=selected
                 args['payload']['omitted']=missing
             return self.start(args['kind'],args['payload'])
