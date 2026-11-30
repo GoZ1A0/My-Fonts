@@ -101,6 +101,7 @@ module.exports = async ({window,rpc,folder,output}) => {
   await run(`document.querySelector('[data-page="0"]').click();`);await new Promise(r=>setTimeout(r,400));
   await check('L02 uniform control heights',`[...document.querySelectorAll('.template-config select,.template-config input')].every(e=>Math.abs(e.getBoundingClientRect().height-44)<1)`);
   await check('L03 navigation centered',`getComputedStyle(document.querySelector('[data-page="0"]')).textAlign==='center'`);
+  checks.push(...await require('./visual-acceptance.cjs')({window,rpc,output:path.join(output,'visual')}));
   await run(`document.querySelector('#close-project').click();`);await wait(`document.querySelector('#welcome-create')`);
   fs.writeFileSync(path.join(output,'ui-results.json'),JSON.stringify({checks,errors},null,2));
   if(errors.length)throw Error(errors.join('\n'));

@@ -1,19 +1,21 @@
-import {t,locale,setLanguage,startTranslation,translate} from './i18n.js';
+import {setupControls,windowIcon} from './controls.js';
+import {t,locale,formatTime,setLanguage,startTranslation,translate} from './i18n.js';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let context, selectedVersion='';
 const categories={uppercase:'英文大写',lowercase:'英文小写',numbers:'数字',punctuation_en:'英文标点',arithmetic:'基础运算',relations:'比较关系',calculus:'微积分',sets:'集合逻辑',arrows:'箭头',brackets:'括号',greek:'希腊字母'};
 export function setup(ctx){
- context=ctx;
+ context=ctx;setupControls();
+ for(const action of ["minimize","maximize","close"])$("window-"+action).innerHTML=windowIcon(action);
  for(const action of ['minimize','maximize','close'])$('window-'+action).onclick=()=>window.myfonts.windowControl(action);
- window.myfonts.onWindowState(s=>{document.body.classList.toggle('maximized',s.maximized);$('window-maximize').textContent=s.maximized?'❐':'□';$('window-maximize').setAttribute('aria-label',t(s.maximized?'还原':'最大化'));});
+ window.myfonts.onWindowState(s=>{document.body.classList.toggle('maximized',s.maximized);$('window-maximize').innerHTML=windowIcon(s.maximized?'restore':'maximize');$('window-maximize').setAttribute('aria-label',t(s.maximized?'还原':'最大化'));});
  const applyMotion=()=>document.body.dataset.motion=localStorage.getItem('motion')||'normal';applyMotion();
  document.body.dataset.theme=localStorage.getItem('theme')||'light';
  $('settings-open').onclick=()=>{
   const panel=$('settings-panel');panel.hidden=false;document.body.classList.add('settings-mode');
   document.querySelector('.app').inert=true;
   panel.innerHTML=`<div class="settings-heading"><button id="settings-back" class="control">← ${t('返回')}</button><h1>${t('设置')}</h1></div>
-  <section class="card settings-grid"><h2>外观</h2><label>主题<select id="theme"><option value="light">浅色</option><option value="dark">深色</option><option value="black">纯黑</option></select></label><h2>Language / 语言</h2><label>语言<select id="language"><option value="zh-CN">简体中文</option><option value="en">English</option></select></label><h2>动画</h2><label>动画<select id="motion"><option value="normal">正常</option><option value="reduced">减少动态效果</option></select></label><h2>通用</h2><label>操作记录<select id="history-preference"><option value="closed">默认收起</option><option value="open">默认展开</option></select></label><h2>关于</h2><div>MyFonts 1.2.1<button class="control" id="licenses">开源许可</button></div></section>`;
+  <section class="card settings-grid"><h2>外观</h2><label>主题<select id="theme"><option value="light">浅色</option><option value="dark">深色</option><option value="black">纯黑</option></select></label><h2>Language / 语言</h2><label>语言<select id="language"><option value="zh-CN">简体中文</option><option value="en">English</option></select></label><h2>动画</h2><label>动画<select id="motion"><option value="normal">正常</option><option value="reduced">减少动态效果</option></select></label><h2>通用</h2><label>操作记录<select id="history-preference"><option value="closed">默认收起</option><option value="open">默认展开</option></select></label><h2>关于</h2><div>MyFonts 1.3.0<button class="control" id="licenses">开源许可</button></div></section>`;
   $('theme').value=document.body.dataset.theme;$('language').value=locale();$('motion').value=localStorage.getItem('motion')||'normal';$('history-preference').value=localStorage.getItem('history-open')==='true'?'open':'closed';
   $('theme').onchange=()=>{document.body.dataset.theme=$('theme').value;localStorage.setItem('theme',$('theme').value);};
   $('language').onchange=()=>setLanguage($('language').value);
@@ -29,7 +31,7 @@ export function setup(ctx){
 export async function mountVersionSelect(){
  const box=$('nav-versions');if(!box)return;
  const data=await context.rpc('versions');if(!$('nav-versions')||box!==$('nav-versions'))return;
- box.innerHTML=`<label>${t('选择版本')}<select id="version-select"><option value="">${t('版本管理')}</option>${data.nodes.slice(0,100).map(n=>`<option value="${n.id}" ${n.id===data.head?'selected':''}>${esc(n.label)} · ${n.id.slice(0,6)}</option>`).join('')}</select></label>`;
+ box.innerHTML=`<label><select aria-label="${t('选择版本')}" id="version-select"><option value="">${t('版本管理')}</option>${data.nodes.slice(0,100).map(n=>`<option value="${n.id}" ${n.id===data.head?'selected':''}>${esc(n.label)} · ${n.id.slice(0,6)}</option>`).join('')}</select></label>`;
  $('version-select').onchange=()=>{selectedVersion=$('version-select').value;context.navigate(6);};
 }
 export async function versionsPage(){
@@ -46,7 +48,7 @@ export async function versionsPage(){
  if(positions.has(n.parent)){const px=14+(lanes.get(n.parent)%12)*22,py=positions.get(n.parent)*rowHeight+34;svg+=`<path d="M${x},${y} C${x},${y+40} ${px},${py-40} ${px},${py}" fill="none" stroke="${color}" stroke-width="2.5"/>`;}
  svg+=`<circle cx="${x}" cy="${y}" r="${n.id===data.head?7:5}" fill="${color}"/>`;
  }svg+='</svg>';
- $('version-graph').innerHTML=`<div class="graph-lines">${svg}</div><div class="graph-rows">${data.nodes.map(n=>`<button data-version="${n.id}" class="version-row ${n.id===data.head?'is-head':''}"><strong data-user>${esc(n.label)}</strong><span>${n.id.slice(0,8)} · ${new Date(n.created*1000).toLocaleString(locale())}${n.id===data.head?' · '+t('当前'):''}</span></button>`).join('')}</div>`;
+ $('version-graph').innerHTML=`<div class="graph-lines">${svg}</div><div class="graph-rows">${data.nodes.map(n=>`<button data-version="${n.id}" class="version-row ${n.id===data.head?'is-head':''}"><strong data-user>${esc(n.label)}</strong><span>${n.id.slice(0,8)} · ${formatTime(n.created*1000)}${n.id===data.head?' · '+t('当前'):''}</span></button>`).join('')}</div>`;
  const select=n=>{selectedVersion=n.id;document.querySelectorAll('[data-version]').forEach(e=>e.classList.toggle('selected',e.dataset.version===n.id));const parent=data.nodes.find(p=>p.id===n.parent);$('version-detail').innerHTML=`<h2>版本详情</h2><h3 data-user>${esc(n.label)}</h3><dl><dt>字符</dt><dd>${n.characters} (${n.characters-(parent?.characters||0)>=0?'+':''}${n.characters-(parent?.characters||0)})</dd><dt>已确认样本</dt><dd>${n.approved} (${n.approved-(parent?.approved||0)>=0?'+':''}${n.approved-(parent?.approved||0)})</dd><dt>模板</dt><dd>${n.templates.length}</dd><dt>字体</dt><dd>${n.fonts.length}</dd></dl><button id="checkout" class="control primary" ${n.id===data.head?'disabled':''}>切换版本</button>`;$('checkout').onclick=()=>context.attempt(async()=>{if(await context.confirm('切换版本','当前修改会自动保存为版本。切换后继续编辑将形成新分支。')){await context.rpc('version_checkout',{id:n.id});await context.refresh(true);}});};
  document.querySelectorAll('[data-version]').forEach(b=>b.onclick=()=>select(data.nodes.find(n=>n.id===b.dataset.version)));if(data.nodes.length)select(data.nodes.find(n=>n.id===(selectedVersion||data.head))||data.nodes[0]);
 }

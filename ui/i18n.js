@@ -385,3 +385,5 @@ export function translate(root=document.body){
 }
 export function setLanguage(value){language=value;localStorage.setItem('language',value);translate();}
 export function startTranslation(){observer=new MutationObserver(()=>translate());translate();}
+
+export function formatTime(value){return new Intl.DateTimeFormat(locale(),{year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date(value));}

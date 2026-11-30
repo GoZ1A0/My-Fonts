@@ -24,6 +24,7 @@ shutil.copy(root/'electron/main.cjs',resources/'app/electron/main.cjs')
 shutil.copy(root/'electron/preload.cjs',resources/'app/electron/preload.cjs')
 shutil.copy(root/'electron/acceptance.cjs',resources/'app/electron/acceptance.cjs')
 shutil.copy(root/'electron/window-appearance.cjs',resources/'app/electron/window-appearance.cjs')
+shutil.copy(root/'electron/visual-acceptance.cjs',resources/'app/electron/visual-acceptance.cjs')
 (resources/'app/package.json').write_text(json.dumps({'name':'myfonts','version':json.loads((root/'package.json').read_text())['version'],'main':'electron/main.cjs'}))
 lines=[]
 for file in destination.rglob('*'):

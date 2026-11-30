@@ -13,7 +13,7 @@ RequestExecutionLevel user
 !insertmacro MUI_LANGUAGE "SimpChinese"
 Section
   SetOutPath "$INSTDIR"
-  File /r "dist\MyFontsDesktop\*"
+  File /r /x "*.log" /x "smoke*" "dist\MyFontsDesktop\*"
   ExecWait '"$SYSDIR\icacls.exe" "$INSTDIR" /grant "*S-1-15-2-1:(OI)(CI)(RX)"'
   ${GetParameters} $R0
   ClearErrors
