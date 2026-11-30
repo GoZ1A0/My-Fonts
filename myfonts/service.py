@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-from .layout import load_manifest, write_json, geometry_digest
+from .layout import load_manifest, write_json, geometry_digest, characters
 from .template import generate, ASSETS
 from .scan import import_scans, page_images
 from .fontbuild import build_fonts
@@ -101,6 +101,8 @@ class Service(ReviewMixin):
             self.save()
 
     def start(self, kind, payload):
+        if kind == 'template' and payload.get('missing'):
+            payload = {**payload, 'text': self.missing_text()}
         with self.lock:
             if any(j['status'] in {'running','queued'} for j in self.state['jobs']):
                 raise ValueError('请等待或暂停当前任务。')
@@ -139,8 +141,6 @@ class Service(ReviewMixin):
                 directory = self.root / 'templates' / job['id']
                 directory.mkdir(parents=True, exist_ok=True)
                 chars = payload['text']
-                if payload.get('missing'):
-                    chars = self.missing_text()
                 if not chars.strip():
                     raise ValueError('没有需要书写的字符。')
                 progress('生成打印模板')
@@ -389,7 +389,6 @@ class Service(ReviewMixin):
         if op=='state': return {'project':self.snapshot(),'root':str(self.root) if self.root else ''}
         if not self.root:
             raise ValueError('请打开项目。')
-        if op=='state': return {'project':self.snapshot(),'root':str(self.root)}
         if op=='close':
             for event in self.events.values(): event.set()
             self.pool.shutdown(wait=True)
@@ -433,7 +432,7 @@ class Service(ReviewMixin):
                 p = args['payload']
                 text = self.missing_text() if p.get('missing') else p['text']
                 preview({**p, 'text':text, 'metadata_only':True})
-                chars, _ = __import__('myfonts.layout', fromlist=['characters']).characters(text)
+                chars, _ = characters(text)
                 if not chars: raise ValueError('没有需要书写的字符。')
                 if self.target_codes() and not p.get('missing') and p.get('scope_action','keep') == 'keep' and any(str(ord(c)) not in self.target_codes() for c in chars):
                     raise ValueError('包含工程范围外字符，请选择替换或追加目标字集。')

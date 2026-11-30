@@ -19,6 +19,17 @@ function rpc(op, args = {}) {
     child.stdin.write(JSON.stringify({id, op, args}) + '\n');
   });
 }
+const fs = require('node:fs');
+function historyPath(){return path.join(app.getPath('userData'),'recent-projects.json');}
+function readRecent(){try{return JSON.parse(fs.readFileSync(historyPath(),'utf8'));}catch{return [];}}
+function writeRecent(items){fs.mkdirSync(app.getPath('userData'),{recursive:true});const temp=historyPath()+'.tmp';fs.writeFileSync(temp,JSON.stringify(items,null,2));fs.renameSync(temp,historyPath());}
+function rememberProject(folder,name){const resolved=path.resolve(folder);writeRecent([{path:resolved,name:name||path.basename(resolved),opened:Date.now()},...readRecent().filter(r=>r.path.toLowerCase()!==resolved.toLowerCase())].slice(0,40));}
+async function projectRpc(op,args={}){
+  const result=await rpc(op,args);
+  if(['open','create','restore'].includes(op))rememberProject(args.path,result.name);
+  return result;
+}
+
 app.whenReady().then(async () => {
   const engine = app.isPackaged ? path.join(base, 'engine', 'MyFontsEngine.exe') : path.join(base,'dist','MyFontsEngine','MyFontsEngine.exe');
   child = spawn(engine, [], {windowsHide: true, stdio: ['pipe','pipe','pipe'], env: {...process.env, PYTHONUTF8:'1'}});
@@ -37,7 +48,12 @@ app.whenReady().then(async () => {
       }
     } catch (error) { console.error(error); }
   });
-  ipcMain.handle('rpc', (_, op, args) => rpc(op,args));
+  ipcMain.handle('rpc', (_, op, args) => projectRpc(op,args));
+  ipcMain.handle('recent', (_, action, folder) => {
+    if(action==='remove')writeRecent(readRecent().filter(r=>r.path.toLowerCase()!==path.resolve(folder).toLowerCase()));
+    if(action==='copy')require('electron').clipboard.writeText(path.resolve(folder));
+    return readRecent().map(r=>({...r,available:fs.existsSync(path.join(r.path,'project.sqlite'))||fs.existsSync(path.join(r.path,'project.myfonts.json'))}));
+  });
   ipcMain.handle('dialog', async (_, options) => {
     if (options.save) return (await dialog.showSaveDialog(window, options)).filePath;
     const result = await dialog.showOpenDialog(window, options);
@@ -65,11 +81,23 @@ app.whenReady().then(async () => {
       return true;
     } finally {preview.destroy();}
   });
-  window = new BrowserWindow({width:1180,height:820,minWidth:480,minHeight:620,title:'MyFonts',show:!process.argv.includes('--smoke-test'),
+  window = new BrowserWindow({width:1180,height:820,minWidth:480,minHeight:620,title:'MyFonts',show:!process.argv.includes('--smoke-test')&&!process.argv.includes('--acceptance-test'),
     backgroundColor:'#f8f9ff', webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
   window.webContents.setWindowOpenHandler(() => ({action:'deny'}));
   window.webContents.on('will-navigate', event => event.preventDefault());
   await window.loadFile(path.join(base,'ui','index.html'));
+  if (process.argv.includes('--acceptance-test')) {
+    const offset=process.argv.indexOf('--acceptance-test');
+    try {
+      await require('./acceptance.cjs')({window,rpc:projectRpc,folder:process.argv[offset+1],output:process.argv[offset+2]});
+      app.quit();
+    } catch(error) {
+      fs.mkdirSync(process.argv[offset+2],{recursive:true});
+      fs.writeFileSync(path.join(process.argv[offset+2],'ui-failure.txt'),error.stack);
+      app.exit(1);
+    }
+    return;
+  }
   if (process.argv.includes('--smoke-test')) {
     const results = await window.webContents.executeJavaScript(`(async()=>{await customElements.whenDefined('md-filled-button');return {material:!!customElements.get('md-filled-button'), title:document.title, navigation:document.querySelectorAll('nav button').length}})()`);
     const args=process.argv.indexOf('--smoke-test');

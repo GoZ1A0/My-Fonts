@@ -217,17 +217,20 @@ def sample_cells(normalized, original, matrix, page, manifest, dpi, location):
             samples.append(sample)
             if not box_within_source(box, inverse, original.shape):
                 flags.append("cropped")
-                sample['quality'] = [{'flag':'cropped','reason':'槽位反投影超出原扫描覆盖范围。',
+                x0,y0,x1,y1 = box
+                points = cv2.perspectiveTransform(np.float32([[[x0,y0],[x1-1,y0],[x1-1,y1-1],[x0,y1-1]]]), inverse)[0]
+                sides = [name for name,test in [('左',(points[:,0]<0).any()),('右',(points[:,0]>=original.shape[1]).any()),
+                         ('上',(points[:,1]<0).any()),('下',(points[:,1]>=original.shape[0]).any())] if test] if np.isfinite(points).all() else ['定位异常']
+                sample['quality'] = [{'flag':'cropped','reason':'槽位反投影超出原扫描覆盖范围。', 'sides':sides,
                     'regions':[], 'suggestion':'保留完整页边后重扫，或重新裁切导入。', 'rules':'image-quality-2'}]
-                continue
             raw = crop(normalized, box)
             ink = raw < threshold
             count = int(np.count_nonzero(ink))
-            evidence = inspect_ink(raw, dpi, threshold)
+            evidence = sample.get('quality', []) + inspect_ink(raw, dpi, threshold)
             if bad_print and manifest["mode"] != "blank":
                 evidence.append({'flag':'printed_guides_may_overlap_ink','reason':'页面灰阶校准显示印刷参考与手写墨迹区分度不足。',
                                  'regions':[], 'suggestion':'对照原图与提取笔迹；这是页面级风险。', 'rules':'image-quality-2'})
-            flags.extend(item['flag'] for item in evidence)
+            flags[:] = list(dict.fromkeys([*flags, *(item['flag'] for item in evidence)]))
             sample['quality'] = evidence
             sample['rules'] = 'image-quality-2'
             stem = f"{char['index']:05d}-U{char['codepoint']:04X}-{slot}"

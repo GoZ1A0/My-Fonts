@@ -104,13 +104,15 @@ class ReviewMixin:
             batch = dict(id=job['id'], method=payload.get('method','batch'), changed=[], skipped={}, cursor=0)
             self.state['confirmation_batches'].append(batch)
         items = payload['items']
+        allowed = set(self.target_codes())
         for index in range(batch['cursor'], len(items)):
             progress(f"确认 {index} / {len(items)} · 已确认 {len(batch['changed'])}")
             item = items[index]
             with self.lock:
                 v = self.active(item['key'])
                 reason = None
-                if not v or v['id'] != item['version']: reason = '缺失或版本已变化'
+                if item['key'].split(':')[0] not in allowed: reason = '已移出工程范围'
+                elif not v or v['id'] != item['version']: reason = '缺失或版本已变化'
                 elif v.get('approved'): reason = '已确认'
                 elif not self.usable(v): reason = '文件损坏或缺失'
                 elif not self.usable(v, True): reason = '无有效笔迹'
