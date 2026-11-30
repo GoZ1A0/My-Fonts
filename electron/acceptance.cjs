@@ -7,6 +7,7 @@ module.exports = async ({window,rpc,folder,output}) => {
   const check=async(name,expression)=>{if(!await run(`return !!(${expression})`))throw Error(name);checks.push(name);};
   const shot=async name=>{fs.writeFileSync(path.join(output,name+'.png'),(await window.webContents.capturePage()).toPNG());};
   await wait(`document.querySelector('#welcome-create')`);
+  checks.push(...await require('./window-appearance.cjs')({window,output:path.join(output,'window-corners')}));
   await check('N09 home only',`document.querySelector('#navigation').hidden && document.querySelector('#create').hidden && document.querySelector('#welcome-open')`);await shot('home');
   await rpc('create',{path:folder});await run(`window.dispatchEvent(new Event('myfonts-project-opened'));`);
   await wait(`document.querySelector('#paper-image')?.getAttribute('src')`);

@@ -23,7 +23,8 @@ shutil.copytree(root/'ui',resources/'ui',ignore=shutil.ignore_patterns('app.js')
 shutil.copy(root/'electron/main.cjs',resources/'app/electron/main.cjs')
 shutil.copy(root/'electron/preload.cjs',resources/'app/electron/preload.cjs')
 shutil.copy(root/'electron/acceptance.cjs',resources/'app/electron/acceptance.cjs')
-(resources/'app/package.json').write_text(json.dumps({'name':'myfonts','version':'1.2.0','main':'electron/main.cjs'}))
+shutil.copy(root/'electron/window-appearance.cjs',resources/'app/electron/window-appearance.cjs')
+(resources/'app/package.json').write_text(json.dumps({'name':'myfonts','version':json.loads((root/'package.json').read_text())['version'],'main':'electron/main.cjs'}))
 lines=[]
 for file in destination.rglob('*'):
     if file.is_file(): lines.append('Delete "$INSTDIR\\'+str(file.relative_to(destination))+'"')

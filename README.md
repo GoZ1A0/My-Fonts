@@ -59,3 +59,10 @@ python -m unittest discover -s tests -v
 - 数学支持为普通 Unicode 字形采样和字体导出，不含 OpenType MATH 公式排版表。
 
 验证与交付证据：`output/delivery-1.2.0/VERIFICATION.txt`。测试扫描为程序生成的模拟书写，尚需用户在实际打印机和扫描设备上确认纸张缩放与墨迹效果。窗口物理多显示器吸附、系统边缘外观的人工视觉验收另列于验证记录。
+
+
+## 1.2.1：窗口四角修复
+
+页面铺满窗口客户区，外部轮廓由原生 `roundedCorners` 统一裁切，消除 HTML 圆角和原生窗口圆角不一致造成的四角浅色空白。最大化时同样完整铺满。保留面板与控件圆角、边缘缩放及窗口控制。
+
+验收增加三种主题 × 普通／窄窗口／最大化九种状态的真实像素检查；记录见 `output/delivery-1.2.1/VERIFICATION.txt`。
