@@ -38,7 +38,7 @@ class AIMixin:
             return {'ready': True, 'device': config.get('device', 'cpu'), 'runtime': json.loads(probe.stdout), 'checkpoint_sha256': actual}
         if operation == 'get_project_status':
             return {'project_id': self.state['id'], 'version': self.state['version_head'],
-                    'sample_mode': self.state['sample_mode'], 'review': self.review_data(),
+                    'sample_mode': self.state['sample_mode'], 'model_config': self.state['settings'].get('model_config'), 'review': self.review_data(),
                     'jobs': self.state['jobs'], 'experiment': self.state.get('experiment', {})}
         if operation == 'list_review_items':
             items = []
@@ -122,7 +122,10 @@ class AIMixin:
                     if job['payload']['fingerprint'] != fingerprint:
                         raise ValueError('幂等标识已用于不同请求。')
                     return {'job_id': job['id'], 'accepted': job['payload']['text']}
-            config = load_model_config(args['model_config'])
+            model_file = args.get('model_config') or self.state['settings'].get('model_config')
+            if not model_file:
+                raise ValueError('请先在 AI 补字页导入模型配置。')
+            config = load_model_config(model_file)
             for field in ['python', 'repository', 'checkpoint', 'content_file']:
                 if not Path(config[field]).exists():
                     raise ValueError('模型文件缺失：' + field)

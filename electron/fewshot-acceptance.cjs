@@ -78,6 +78,15 @@ module.exports = async ({window, rpc, folder, output}) => {
     checks.push('desktop reflects shared MCP plan from two clients');
   }
 
+  if(process.env.MYFONTS_REVIEW_PROJECT){
+    await rpc('close');await rpc('open',{path:process.env.MYFONTS_REVIEW_PROJECT});
+    await run(`window.dispatchEvent(new Event('myfonts-project-opened'))`);
+    await delay(300);
+    await run(`document.querySelector('[data-page="7"]').click();document.querySelector('#ai-review').click()`);
+    await wait(`document.querySelector('#result-count')?.textContent==='100 字'`);
+    await check('AI review entry shows 100 pending candidates',`document.querySelector('#review-filter').value==='ai_pending'&&(await window.myfonts.rpc('state')).project.target.count===115`);
+    await shot('real-ai-review');
+  }
   await run(`document.querySelector('#brand-open').click();document.querySelector('#close-project').click()`);
   await wait(`document.querySelector('.recent-open')`);
   for (const language of ['zh-CN','en']) {

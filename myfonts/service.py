@@ -473,7 +473,10 @@ class Service(AIMixin, ReviewMixin, MergeMixin, VersionMixin):
             if config.get('missing'): config['text'] = self.missing_text()
             return preview(config)
         if op=='settings':
-            self.state['settings']['auto_confirm'] = bool(args.get('auto_confirm'))
+            if 'auto_confirm' in args:
+                self.state['settings']['auto_confirm'] = bool(args['auto_confirm'])
+            if 'model_config' in args:
+                self.state['settings']['model_config'] = str(Path(args['model_config']).resolve())
             self.save()
             return self.snapshot()
         if op=='scope':
