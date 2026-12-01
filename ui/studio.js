@@ -6,13 +6,54 @@ let context, selectedVersion='';
 const categories={uppercase:'英文大写',lowercase:'英文小写',numbers:'数字',punctuation_en:'英文标点',arithmetic:'基础运算',relations:'比较关系',calculus:'微积分',sets:'集合逻辑',arrows:'箭头',brackets:'括号',greek:'希腊字母'};
 export function setup(ctx){
  context=ctx;setupControls();
- const projectPanel=$('project-panel');
- const closeProjectMenu=()=>{projectPanel.hidden=true;document.body.classList.remove('project-mode');document.querySelector('.app').inert=false;$('brand-open').setAttribute('aria-expanded','false');$('brand-open').focus();};
- $('brand-open').onclick=()=>{if(!projectPanel.hidden){closeProjectMenu();return;}if(!$('settings-panel').hidden)$('settings-back').click();projectPanel.hidden=false;document.body.classList.add('project-mode');document.querySelector('.app').inert=true;$('brand-open').setAttribute('aria-expanded','true');$('project-back').focus();};
- $('project-back').onclick=closeProjectMenu;
- for(const id of ['create','open','restore','close-project'])$(id).addEventListener('click',closeProjectMenu);
- $('settings-open').addEventListener('click',()=>{if(!projectPanel.hidden)closeProjectMenu();},true);
- document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!projectPanel.hidden)closeProjectMenu();});
+ const projectPanel = $('project-panel');
+ const brandButton = $('brand-open');
+ const menuItems = () => [...projectPanel.querySelectorAll('[role="menuitem"]')].filter(item => !item.hidden && !item.disabled);
+ const closeProjectMenu = (restoreFocus = true) => {
+  if (projectPanel.matches(':popover-open')) projectPanel.hidePopover();
+  projectPanel.hidden = true;
+  brandButton.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) brandButton.focus();
+ };
+ const openProjectMenu = () => {
+  const anchor = brandButton.getBoundingClientRect();
+  projectPanel.style.left = Math.max(8, Math.min(anchor.left, innerWidth - 256)) + 'px';
+  projectPanel.style.top = anchor.bottom + 8 + 'px';
+  projectPanel.hidden = false;
+  projectPanel.showPopover();
+  brandButton.setAttribute('aria-expanded', 'true');
+  menuItems()[0]?.focus();
+ };
+ brandButton.onclick = () => projectPanel.matches(':popover-open') ? closeProjectMenu() : openProjectMenu();
+ brandButton.addEventListener('keydown', event => {
+  if (event.key === 'ArrowDown') {event.preventDefault();openProjectMenu();}
+ });
+ projectPanel.addEventListener('toggle', () => {
+  const open = projectPanel.matches(':popover-open');
+  brandButton.setAttribute('aria-expanded', String(open));
+  if (!open) projectPanel.hidden = true;
+ });
+ projectPanel.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {event.preventDefault();event.stopPropagation();closeProjectMenu();return;}
+  if (event.key === 'Tab') {closeProjectMenu();return;}
+  const items = menuItems();
+  let index = items.indexOf(document.activeElement);
+  if (['ArrowDown','ArrowUp','Home','End'].includes(event.key)) {
+   event.preventDefault();
+   index = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+   items[index]?.focus();
+  }
+ });
+ for (const id of ['create','open','restore','close-project','settings-open']) {
+  $(id).addEventListener('click', () => {
+   closeProjectMenu(false);
+   if (id !== 'settings-open' && !$('settings-panel').hidden) $('settings-back').click();
+  }, true);
+ }
+ document.addEventListener('pointerdown', event => {
+  if (projectPanel.matches(':popover-open') && !projectPanel.contains(event.target) && !brandButton.contains(event.target)) closeProjectMenu(false);
+ });
+ window.addEventListener('resize', () => closeProjectMenu(false));
 
  for(const action of ["minimize","maximize","close"])$("window-"+action).innerHTML=windowIcon(action);
  for(const action of ['minimize','maximize','close'])$('window-'+action).onclick=()=>window.myfonts.windowControl(action);
@@ -30,7 +71,7 @@ export function setup(ctx){
   $('motion').onchange=()=>{localStorage.setItem('motion',$('motion').value);applyMotion();};
   $('history-preference').onchange=()=>localStorage.setItem('history-open',String($('history-preference').value==='open'));
   $('licenses').onclick=()=>context.attempt(()=>context.rpc('licenses').then(text=>{let dialog=document.createElement('dialog');dialog.innerHTML='<div class="dialog-head"><h2>开源许可</h2><button class="control">关闭</button></div><pre></pre>';dialog.querySelector('pre').textContent=text;dialog.querySelector('button').onclick=()=>{dialog.close();dialog.remove();};document.body.append(dialog);dialog.showModal();}));
-  $('settings-back').onclick=()=>{panel.hidden=true;document.body.classList.remove('settings-mode');document.querySelector('.app').inert=false;$('settings-open').focus();};
+  $('settings-back').onclick=()=>{panel.hidden=true;document.body.classList.remove('settings-mode');document.querySelector('.app').inert=false;$('brand-open').focus();};
   translate(panel);$('settings-back').focus();
  };
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('settings-panel').hidden)$('settings-back').click();});

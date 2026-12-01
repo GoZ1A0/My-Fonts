@@ -82,3 +82,5 @@ python -m unittest discover -s tests -v
 桌面与 MCP 通过同一台本地引擎协调工程写入，Windows 工程互斥锁阻止其他引擎同时写入。MCP 入口为 `resources/engine/MyFontsEngine.exe --mcp`，配置和离线资源说明见 `output/delivery-1.4.0/`。模型权重采用用户本地导入和 SHA256 校验，生成结果需人工确认。
 
 本轮对用户扫描件的裁字、SDT 推理和 MCP 管线做了实验。生成图像的内容正确性及个人笔迹相似度仍需真人评测，详见交付验证报告。
+
+工程操作与设置入口集中在左上角 MyFonts 弹出菜单，支持方向键、Esc 和点击外部收起。最近工程的信息点击区与右侧操作按钮保持视觉中心对齐。

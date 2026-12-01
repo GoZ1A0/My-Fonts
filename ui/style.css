@@ -84,7 +84,7 @@ nav {
   flex-direction: column;
   gap: 8px;
   flex-shrink: 0;
-  padding-bottom: 68px;
+  padding-bottom: 24px;
   overflow-y: auto;
 }
 
@@ -920,7 +920,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible {
 
 #settings-panel {
   position: fixed;
-  inset: 64px 0 40px 86px;
+  inset: 64px 0 40px;
   padding: 28px max(24px,calc((100vw - 950px)/2));
   overflow: auto;
   z-index: 5;
@@ -1774,8 +1774,11 @@ header #create,header #open,header #restore {
 @media(max-width:740px){.recent-row > .actions {align-self:flex-end}}
 
 .brand-open {display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:14px;padding:8px;background:transparent;color:inherit;cursor:pointer}
-#project-panel {position:fixed;inset:64px 0 40px;padding:28px max(24px,calc((100vw - 950px)/2));background:var(--page);z-index:5;overflow:auto;animation:enter var(--motion) var(--ease)}
-.project-mode .app {visibility:hidden}
-.project-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;max-width:600px}
-.project-actions .control {height:64px}
-@media(max-width:740px){#project-panel{padding:24px 16px}.project-actions{grid-template-columns:1fr}}
+#project-panel {position:fixed;inset:auto;margin:0;width:248px;max-width:calc(100vw - 16px);max-height:calc(100vh - 84px);padding:6px;background:var(--surface);color:inherit;border:0;border-radius:18px;box-shadow:0 12px 40px #0003;overflow:auto;animation:enter var(--motion) var(--ease)}
+.project-actions {display:grid;grid-template-columns:1fr;gap:4px}
+.project-actions .control {height:42px;min-height:42px;width:100%;justify-content:flex-start;border-radius:12px;background:transparent;padding:9px 14px}
+.project-actions .control:hover,.project-actions .control:focus-visible {background:var(--hover)}
+#project-panel #settings-open {position:static;inset:auto;width:100%;height:42px;font-size:14px;padding:9px 14px;background:transparent;border-radius:12px}
+#project-panel #settings-open:hover,#project-panel #settings-open:focus-visible {background:var(--hover)}
+
+@media(max-width:740px){nav{height:156px;padding:4px 6px;grid-template-rows:44px 44px 40px;align-content:center}#nav-versions{grid-column:1 / -1}main{padding-bottom:188px}.home-mode main{padding-bottom:24px}}

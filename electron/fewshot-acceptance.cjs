@@ -28,10 +28,18 @@ module.exports = async ({window, rpc, folder, output}) => {
   await wait(`document.querySelector('#paper-image')?.getAttribute('src')`);
   await check('single project opened', `(await window.myfonts.rpc('state')).project.sample_mode==='single'`);
   await run(`document.querySelector('#brand-open').click()`);
-  await check('project actions moved into second page',`!document.querySelector('#project-panel').hidden && !document.querySelector('header #create') && document.querySelector('.app').inert`);
+  await check('project actions and settings in popup menu',`document.querySelector('#project-panel').matches(':popover-open') && !document.querySelector('header #create') && !document.querySelector('.app').inert && document.querySelector('#project-panel #settings-open') && document.querySelector('#project-panel').getBoundingClientRect().height<300`);
   await shot('project-menu');
-  await run(`document.querySelector('#project-back').click()`);
-  await check('project menu returns to workspace',`document.querySelector('#project-panel').hidden&&!document.querySelector('.app').inert`);
+  await run(`document.querySelector('#project-panel').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
+  await check('popup Escape returns to workspace',`document.querySelector('#project-panel').hidden&&!document.querySelector('.app').inert`);
+  await run(`document.querySelector('#brand-open').click();document.querySelector('#brand-open').click()`);
+  await check('brand toggles popup closed',`document.querySelector('#project-panel').hidden`);
+  await run(`document.querySelector('#brand-open').click();document.querySelector('#main').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))`);
+  await check('outside pointer closes popup',`document.querySelector('#project-panel').hidden`);
+  await run(`document.querySelector('#brand-open').click();document.querySelector('#settings-open').click()`);
+  await check('settings opens from popup',`!document.querySelector('#settings-panel').hidden&&document.querySelector('#project-panel').hidden`);
+  await run(`document.querySelector('#settings-back').click()`);
+
   await shot('single-template');
   await run(`document.querySelector('[data-page="3"]').click()`);
   await wait(`document.querySelector('#review-summary')`);
