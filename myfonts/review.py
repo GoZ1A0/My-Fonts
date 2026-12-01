@@ -22,11 +22,15 @@ class ReviewMixin:
             ordered = list(dict.fromkeys(''.join(c['text'] for c in candidates) + ''.join(s['characters'].values())))
             s['target'] = {'order': [str(ord(c)) for c in ordered], 'preset': 'legacy', 'text': ''.join(ordered),
                            'count': len(ordered), 'version': 1 if ordered else 0, 'needs_review': bool(ordered), 'candidates': candidates}
+        s.setdefault('sample_mode', 'variants')
         s.setdefault('settings', {'auto_confirm': False})
         s.setdefault('confirmation_batches', [])
         s.setdefault('scope_history', [])
         s.setdefault('template_config', {})
         self._read_cache = {}
+
+    def sample_count(self):
+        return 1 if self.state.get("sample_mode") == "single" else 5
 
     def target_codes(self):
         return self.state['target']['order']
@@ -45,7 +49,7 @@ class ReviewMixin:
         self.state['characters'].update({cp: chr(int(cp)) for cp in order})
 
     def usable(self, sample, ink=False):
-        if not sample or not sample.get('file') or sample.get('deleted') or sample.get('tombstone'):
+        if not sample or not sample.get('file') or sample.get('deleted') or sample.get('tombstone') or sample.get('rejected'):
             return False
         try:
             path = self.file(sample['file'])
@@ -61,9 +65,9 @@ class ReviewMixin:
 
     def review_data(self):
         rows = []
-        totals = dict(characters=len(self.target_codes()), scanned=0, approved=0, pending=0, missing=0, slots=len(self.target_codes())*5)
+        totals = dict(characters=len(self.target_codes()), scanned=0, approved=0, pending=0, missing=0, slots=len(self.target_codes())*self.sample_count())
         for cp in self.target_codes():
-            slots = [self.active(f'{cp}:{i}') for i in range(1,6)]
+            slots = [self.active(f'{cp}:{i}') for i in range(1,self.sample_count()+1)]
             usable = [self.usable(v) for v in slots]
             approved = sum(bool(ok and v.get('approved')) for ok,v in zip(usable, slots))
             pending = sum(bool(ok and not v.get('approved')) for ok,v in zip(usable, slots))
@@ -72,27 +76,30 @@ class ReviewMixin:
             confirmable = sum(bool(ok and not v.get('approved') and self.usable(v, True)) for ok,v in zip(usable, slots))
             missing = [i+1 for i,ok in enumerate(usable) if not ok]
             rows.append(dict(cp=cp, text=chr(int(cp)), scanned=bool(scanned), approved=approved, pending=pending,
-                             missing=missing, issues=issues, confirmable=confirmable))
+                             missing=missing, issues=issues, confirmable=confirmable,
+                             ai_pending=any(v and v.get('source')=='sdt' and not v.get('approved') for v in slots) or any(not c.get('rejected') for i in range(1,self.sample_count()+1) for c in self.state.get('candidates',{}).get(f'{cp}:{i}',[])),
+                             rewrite=any(v and v.get('rejected') for v in slots),
+                             genuine=any(self.genuine(v) for v in slots)))
             totals['scanned'] += bool(scanned)
             totals['approved'] += approved
             totals['pending'] += pending
             totals['missing'] += len(missing)
         target_set = set(self.target_codes())
         outside = [cp for cp in self.state['characters'] if cp not in target_set
-                   and any(self.usable(self.active(f'{cp}:{i}')) for i in range(1,6))]
+                   and any(self.usable(self.active(f'{cp}:{i}')) for i in range(1,self.sample_count()+1))]
         return dict(rows=rows, totals=totals, outside=outside)
 
     def missing_text(self):
         return ''.join(chr(int(cp)) for cp in self.target_codes()
-                       if any(not self.usable(self.active(f'{cp}:{i}'), True) for i in range(1,6)))
+                       if any(not self.usable(self.active(f'{cp}:{i}'), True) for i in range(1,self.sample_count()+1)))
 
     def confirmation_items(self, codes):
         allowed = set(self.target_codes())
         return [{'key': f'{cp}:{i}', 'version': (self.active(f'{cp}:{i}') or {}).get('id')}
-                for cp in dict.fromkeys(codes) if cp in allowed for i in range(1,6)]
+                for cp in dict.fromkeys(codes) if cp in allowed for i in range(1,self.sample_count()+1)]
 
     def approve_version(self, sample, method, batch):
-        sample.update(approved=True, confirmation={'method': method, 'time': time.time(), 'version': sample['id'],
+        sample.update(approved=True, rejected=False, confirmation={'method': method, 'time': time.time(), 'version': sample['id'],
                        'rules': RULE_VERSION, 'batch': batch})
         if method != 'auto' and sample.get('flags'):
             sample['quality_accepted'] = {'time': time.time(), 'version': sample['id'], 'flags': list(sample['flags'])}
@@ -113,6 +120,7 @@ class ReviewMixin:
                 reason = None
                 if item['key'].split(':')[0] not in allowed: reason = '已移出工程范围'
                 elif not v or v['id'] != item['version']: reason = '缺失或版本已变化'
+                elif payload.get('method') == 'auto' and not self.genuine(v) and v.get('generation_job'): reason = 'AI 候选待人工确认'
                 elif v.get('approved'): reason = '已确认'
                 elif not self.usable(v): reason = '文件损坏或缺失'
                 elif not self.usable(v, True): reason = '无有效笔迹'

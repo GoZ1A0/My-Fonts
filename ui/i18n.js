@@ -1,5 +1,61 @@
 // Centralized UI translations. Form values and user-marked content are never translated.
 const pairs = `
+处理方式|Processing method
+阈值提取|Threshold extraction
+背景清理|Background cleanup
+提取阈值|Extraction threshold
+AI 辅助|AI assistance
+检查样本|Check samples
+提取清理候选|Create cleanup candidate
+断墨修复候选|Create gap repair candidate
+更新真迹参考|Update handwriting references
+生成整字候选|Generate replacement glyph
+待审候选|Review candidates
+校验模型|Validate model
+运行设备|Device
+参考字数|Reference characters
+导入后检查|Check after import
+未配置模型|Model not configured
+候选比较|Compare candidate
+当前字形|Current glyph
+转入待确认|Send to review
+拒绝|Reject
+查看整字候选|View replacement
+查看处理候选|View processed candidate
+
+工程菜单|Project menu
+
+导出单字形|Export single glyph
+
+需补写|Needs rewriting
+真迹|Handwritten
+查看 AI 候选|View AI candidate
+标准字形|Reference glyph
+AI 字形候选|AI candidates
+就绪|Ready
+任务|Task
+手写补齐|Write manually
+已确认参考|Confirmed references
+待写|To write
+请选择模型配置文件|Select a model configuration
+
+工程模式|Project mode
+单字形|Single glyph
+五样本变体|Five variants
+AI 补字|AI glyphs
+AI 待审|AI review
+已采用|Accepted
+参考字数|Reference count
+建议手写字单|Plan references
+打印建议字单|Print references
+留出字|Held-out characters
+导入模型配置|Import model configuration
+生成目标|Target characters
+生成候选|Generate candidates
+校对候选|Review candidates
+生成补写模板|Print rewrites
+请选择模型配置文件|Select a model configuration
+
 默认收起|Collapsed by default
 默认展开|Expanded by default
 开源许可|Open source licenses

@@ -186,7 +186,7 @@ def paint_page(canvas, font, manifest, page):
             paint_cell(canvas, font, entry["text"], entry["index"], cell, manifest)
 
 
-def generate(output, text, paper="A4", rows=5, cols=3, margin=24_000, mode="blank", font_path=None, progress=None, charset='custom'):
+def generate(output, text, paper="A4", rows=5, cols=3, margin=24_000, mode="blank", font_path=None, progress=None, charset='custom', sample_count=5):
     selected_font = Path(font_path) if font_path else FONT_PATH
     if not (ASSETS / "OFL-NotoCJK.txt").is_file():
         raise ValueError("缺少内置参考字体的许可文件。")
@@ -199,7 +199,7 @@ def generate(output, text, paper="A4", rows=5, cols=3, margin=24_000, mode="blan
         font = ReferenceFont(face)
         manifest = make_manifest(text, paper, rows, cols, margin, mode, {
             "name": selected_font.stem, "version": face['name'].getDebugName(5), "license": "OFL-1.1",
-            "sha256": font_sha})
+            "sha256": font_sha}, sample_count=sample_count)
         identity={'3500':('TGHZ-L1',2013),'7000':('XDTY',1988),'gb2312':('GB2312',1980),
                   'ascii':('ASCII',1),'digits':('digits',1),'punctuation':('punctuation',1)}
         charset_id,charset_version=identity.get(charset,('custom',1))

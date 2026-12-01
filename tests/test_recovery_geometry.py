@@ -74,6 +74,10 @@ class RecoveryGeometryTests(unittest.TestCase):
         self.assertEqual(service.active('65:1')['file'],first)
         service.state['jobs'].append({'id':'interrupted','status':'running','kind':'scan','payload':{}})
         service.save()
+        # Simulate the OS releasing the project mutex after the original process exits.
+        from myfonts.ownership import release
+        release(service.project_handle)
+        service.project_handle = None
         reopened=Service();self.addCleanup(lambda:reopened.pool.shutdown(wait=True))
         reopened.open(self.root/'project')
         self.assertEqual(reopened.state['jobs'][-1]['status'],'paused')

@@ -1,4 +1,5 @@
 import {setupControls,windowIcon} from './controls.js';
+import {wordmark} from './brand.js';
 import {t,locale,formatTime,setLanguage,startTranslation,translate} from './i18n.js';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -6,6 +7,55 @@ let context, selectedVersion='';
 const categories={uppercase:'英文大写',lowercase:'英文小写',numbers:'数字',punctuation_en:'英文标点',arithmetic:'基础运算',relations:'比较关系',calculus:'微积分',sets:'集合逻辑',arrows:'箭头',brackets:'括号',greek:'希腊字母'};
 export function setup(ctx){
  context=ctx;setupControls();
+ const projectPanel = $('project-panel');
+ const brandButton = $('brand-open');
+ const menuItems = () => [...projectPanel.querySelectorAll('[role="menuitem"]')].filter(item => !item.hidden && !item.disabled);
+ const closeProjectMenu = (restoreFocus = true) => {
+  if (projectPanel.matches(':popover-open')) projectPanel.hidePopover();
+  projectPanel.hidden = true;
+  brandButton.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) brandButton.focus();
+ };
+ const openProjectMenu = () => {
+  const anchor = brandButton.getBoundingClientRect();
+  projectPanel.style.left = Math.max(8, Math.min(anchor.left, innerWidth - 256)) + 'px';
+  projectPanel.style.top = anchor.bottom + 8 + 'px';
+  projectPanel.hidden = false;
+  projectPanel.showPopover();
+  brandButton.setAttribute('aria-expanded', 'true');
+  menuItems()[0]?.focus();
+ };
+ brandButton.onclick = () => projectPanel.matches(':popover-open') ? closeProjectMenu() : openProjectMenu();
+ brandButton.addEventListener('keydown', event => {
+  if (event.key === 'ArrowDown') {event.preventDefault();openProjectMenu();}
+ });
+ projectPanel.addEventListener('toggle', () => {
+  const open = projectPanel.matches(':popover-open');
+  brandButton.setAttribute('aria-expanded', String(open));
+  if (!open) projectPanel.hidden = true;
+ });
+ projectPanel.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {event.preventDefault();event.stopPropagation();closeProjectMenu();return;}
+  if (event.key === 'Tab') {closeProjectMenu();return;}
+  const items = menuItems();
+  let index = items.indexOf(document.activeElement);
+  if (['ArrowDown','ArrowUp','Home','End'].includes(event.key)) {
+   event.preventDefault();
+   index = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+   items[index]?.focus();
+  }
+ });
+ for (const id of ['create','open','restore','close-project','settings-open']) {
+  $(id).addEventListener('click', () => {
+   closeProjectMenu(false);
+   if (id !== 'settings-open' && !$('settings-panel').hidden) $('settings-back').click();
+  }, true);
+ }
+ document.addEventListener('pointerdown', event => {
+  if (projectPanel.matches(':popover-open') && !projectPanel.contains(event.target) && !brandButton.contains(event.target)) closeProjectMenu(false);
+ });
+ window.addEventListener('resize', () => closeProjectMenu(false));
+
  for(const action of ["minimize","maximize","close"])$("window-"+action).innerHTML=windowIcon(action);
  for(const action of ['minimize','maximize','close'])$('window-'+action).onclick=()=>window.myfonts.windowControl(action);
  window.myfonts.onWindowState(s=>{document.body.classList.toggle('maximized',s.maximized);$('window-maximize').innerHTML=windowIcon(s.maximized?'restore':'maximize');$('window-maximize').setAttribute('aria-label',t(s.maximized?'还原':'最大化'));});
@@ -15,14 +65,20 @@ export function setup(ctx){
   const panel=$('settings-panel');panel.hidden=false;document.body.classList.add('settings-mode');
   document.querySelector('.app').inert=true;
   panel.innerHTML=`<div class="settings-heading"><button id="settings-back" class="control">← ${t('返回')}</button><h1>${t('设置')}</h1></div>
-  <section class="card settings-grid"><h2>外观</h2><label>主题<select id="theme"><option value="light">浅色</option><option value="dark">深色</option><option value="black">纯黑</option></select></label><h2>Language / 语言</h2><label>语言<select id="language"><option value="zh-CN">简体中文</option><option value="en">English</option></select></label><h2>动画</h2><label>动画<select id="motion"><option value="normal">正常</option><option value="reduced">减少动态效果</option></select></label><h2>通用</h2><label>操作记录<select id="history-preference"><option value="closed">默认收起</option><option value="open">默认展开</option></select></label><h2>关于</h2><div>MyFonts 1.3.0<button class="control" id="licenses">开源许可</button></div></section>`;
+  <section class="card settings-grid"><h2>外观</h2><label>主题<select id="theme"><option value="light">浅色</option><option value="dark">深色</option><option value="black">纯黑</option></select></label><h2>Language / 语言</h2><label>语言<select id="language"><option value="zh-CN">简体中文</option><option value="en">English</option></select></label><h2>动画</h2><label>动画<select id="motion"><option value="normal">正常</option><option value="reduced">减少动态效果</option></select></label><h2>通用</h2><label>操作记录<select id="history-preference"><option value="closed">默认收起</option><option value="open">默认展开</option></select></label><h2>关于</h2><div class="about-brand">${wordmark()}<span>1.5.0</span><button class="control" id="licenses">开源许可</button></div></section>`;
+  panel.insertAdjacentHTML('beforeend',`<section class="card"><h2>AI 辅助</h2><div class="controls"><button class="control" id="ai-config">导入模型配置</button><button class="control" id="ai-verify">校验模型</button><label>运行设备<select id="ai-device"><option value="cpu">CPU</option><option value="cuda">CUDA</option></select></label><label>参考字数<input id="ai-reference-count" type="number" min="1" max="128" value="15"></label><label class="check-option"><input id="ai-auto-check" type="checkbox">导入后检查</label></div><div id="ai-model-status" role="status"></div></section>`);
+  context.rpc('assistant_config').then(c=>{$('ai-device').value=c.device;$('ai-reference-count').value=c.reference_count;$('ai-auto-check').checked=c.auto_check;$('ai-model-status').textContent=c.model_config||'未配置模型';});
+  const saveAI=()=>context.attempt(()=>context.rpc('assistant_config',{values:{device:$('ai-device').value,reference_count:Number($('ai-reference-count').value),auto_check:$('ai-auto-check').checked}}));
+  for(const id of ['ai-device','ai-reference-count','ai-auto-check'])$(id).onchange=saveAI;
+  $('ai-config').onclick=()=>context.attempt(async()=>{const files=await window.myfonts.dialog({properties:['openFile'],filters:[{name:'SDT',extensions:['json']}]});if(files.length){await context.rpc('assistant_config',{values:{model_config:files[0]}});$('ai-model-status').textContent=files[0];}});
+  $('ai-verify').onclick=()=>context.attempt(async()=>{const r=await context.rpc('model_status');$('ai-model-status').textContent=r.ready?`就绪 · ${r.device}`:`缺少资源 ${r.missing.join(', ')}`;});
   $('theme').value=document.body.dataset.theme;$('language').value=locale();$('motion').value=localStorage.getItem('motion')||'normal';$('history-preference').value=localStorage.getItem('history-open')==='true'?'open':'closed';
   $('theme').onchange=()=>{document.body.dataset.theme=$('theme').value;localStorage.setItem('theme',$('theme').value);};
   $('language').onchange=()=>setLanguage($('language').value);
   $('motion').onchange=()=>{localStorage.setItem('motion',$('motion').value);applyMotion();};
   $('history-preference').onchange=()=>localStorage.setItem('history-open',String($('history-preference').value==='open'));
   $('licenses').onclick=()=>context.attempt(()=>context.rpc('licenses').then(text=>{let dialog=document.createElement('dialog');dialog.innerHTML='<div class="dialog-head"><h2>开源许可</h2><button class="control">关闭</button></div><pre></pre>';dialog.querySelector('pre').textContent=text;dialog.querySelector('button').onclick=()=>{dialog.close();dialog.remove();};document.body.append(dialog);dialog.showModal();}));
-  $('settings-back').onclick=()=>{panel.hidden=true;document.body.classList.remove('settings-mode');document.querySelector('.app').inert=false;$('settings-open').focus();};
+  $('settings-back').onclick=()=>{panel.hidden=true;document.body.classList.remove('settings-mode');document.querySelector('.app').inert=false;$('brand-open').focus();};
   translate(panel);$('settings-back').focus();
  };
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('settings-panel').hidden)$('settings-back').click();});
@@ -69,3 +125,8 @@ export async function openMerge(){
  draw();
 }
 export function confirmDialog(title,message){return new Promise(resolve=>{const dialog=document.createElement('dialog');dialog.innerHTML=`<h2>${esc(t(title))}</h2><p>${esc(t(message))}</p><div class="actions"><button class="control" id="dialog-cancel">${t('取消')}</button><button class="control primary" id="dialog-confirm">${t('确定')}</button></div>`;document.body.append(dialog);let result=false;dialog.querySelector('#dialog-confirm').onclick=()=>{result=true;dialog.close();};dialog.querySelector('#dialog-cancel').onclick=()=>dialog.close();dialog.onclose=()=>{dialog.remove();resolve(result);};dialog.showModal();});}
+
+export function chooseSampleMode(){return new Promise(resolve=>{
+ const dialog=document.createElement('dialog');dialog.innerHTML=`<h2>${t('工程模式')}</h2><label>${t('工程模式')}<select id="new-sample-mode"><option value="single">${t('单字形')}</option><option value="variants">${t('五样本变体')}</option></select></label><div class="actions"><button class="control" id="mode-cancel">${t('取消')}</button><button class="control primary" id="mode-create">${t('新建')}</button></div>`;
+ let mode=null;dialog.querySelector('#mode-create').onclick=()=>{mode=dialog.querySelector('select').value;dialog.close();};dialog.querySelector('#mode-cancel').onclick=()=>dialog.close();dialog.onclose=()=>{dialog.remove();resolve(mode);};document.body.append(dialog);dialog.showModal();
+});}

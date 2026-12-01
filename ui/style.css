@@ -34,8 +34,8 @@
 
 * {
   box-sizing: border-box;
-  scrollbar-width: thin;
-  scrollbar-color: var(--muted) transparent;
+  scrollbar-width: auto;
+  scrollbar-color: auto;
 }
 
 body {
@@ -43,7 +43,9 @@ body {
   height: 100vh;
   border-radius: 0;
   overflow: hidden;
-  background: var(--page);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
   transition: background-color var(--motion) var(--ease),color var(--motion) var(--ease);
 }
 
@@ -57,11 +59,45 @@ header {
   -webkit-app-region: drag;
   user-select: none;
   background: var(--surface);
+  flex-shrink: 0;
 }
 
-header strong {
-  font-size: 23px;
-  letter-spacing: -1px;
+.wordmark {
+  display: inline-block;
+  width: 104px;
+  aspect-ratio: 1600 / 469;
+  flex-shrink: 0;
+  line-height: 0;
+}
+
+.wordmark img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.wordmark-white,
+body[data-theme=dark] .wordmark-dark,
+body[data-theme=black] .wordmark-dark {
+  display: none;
+}
+
+body[data-theme=dark] .wordmark-white,
+body[data-theme=black] .wordmark-white {
+  display: block;
+}
+
+.workspace {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  margin: 0 8px 8px;
+  padding: 18px 6px;
+  border-radius: 24px;
+  background: var(--page);
+  overflow: hidden;
 }
 
 #project-name {
@@ -73,8 +109,10 @@ header strong {
 }
 
 .app {
+  position: relative;
   display: flex;
-  height: calc(100vh - 104px);
+  flex: 1;
+  min-height: 0;
 }
 
 nav {
@@ -84,7 +122,7 @@ nav {
   flex-direction: column;
   gap: 8px;
   flex-shrink: 0;
-  padding-bottom: 68px;
+  padding-bottom: 24px;
   overflow-y: auto;
 }
 
@@ -112,7 +150,7 @@ nav button.active {
 main {
   flex: 1;
   overflow: auto;
-  padding: 26px 28px 36px;
+  padding: 8px 22px 18px;
   min-width: 0;
   scrollbar-gutter: stable;
 }
@@ -324,6 +362,11 @@ footer {
   padding: 0 24px;
   font-size: 12px;
   border-top: 0;
+  flex-shrink: 0;
+}
+
+footer:has(#status:empty):has(#progress[hidden]) {
+  display: none;
 }
 
 #status {
@@ -387,7 +430,7 @@ canvas {
 
 body[data-theme=dark],body[data-theme=black] {
   color: #e2e5f3;
-  background: var(--page);
+  background: var(--surface);
   --surface: #202532;
   --muted: #bdc7db;
   --outline: #444957;
@@ -405,7 +448,7 @@ body[data-theme=dark],body[data-theme=black] {
 }
 
 body[data-theme=black] {
-  background: var(--page);
+  background: var(--surface);
   --surface: #10131a;
   --page: #000;
   --control: #242a36;
@@ -452,11 +495,28 @@ body[data-theme=dark] .warning,body[data-theme=black] .warning {
   margin-bottom: 24px;
 }
 
+.home h1 .wordmark {
+  width: min(280px,100%);
+}
+
+.about-brand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.about-brand .wordmark {
+  width: 144px;
+}
+
 .home-actions {
   margin-bottom: 40px;
 }
 
 .home-heading {
+  margin-bottom: 16px;
+  gap: 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -474,6 +534,8 @@ body[data-theme=dark] .warning,body[data-theme=black] .warning {
 }
 
 .recent-open {
+  border-radius: 14px;
+  padding: 12px;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -915,9 +977,9 @@ input:focus-visible,select:focus-visible,textarea:focus-visible {
 }
 
 #settings-panel {
-  position: fixed;
-  inset: 64px 0 40px 86px;
-  padding: 28px max(24px,calc((100vw - 950px)/2));
+  position: absolute;
+  inset: 18px 6px;
+  padding: 10px max(24px,calc((100vw - 950px)/2));
   overflow: auto;
   z-index: 5;
   animation: enter var(--motion) var(--ease);
@@ -1207,8 +1269,8 @@ dialog[open] {
 }
 
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-thumb {
@@ -1559,21 +1621,15 @@ header {
   height: 64px;
   padding-left: 14px;
 }
-header strong {
-  font-size: 20px;
-}
 #project-name {
   display: none;
 }
 main {
   padding: 20px 14px 140px;
 }
-.app {
-  height: calc(100vh - 104px);
-}
 nav {
-  position: fixed;
-  bottom: 40px;
+  position: absolute;
+  bottom: 0;
   left: 0;
   right: 0;
   width: 100%;
@@ -1621,6 +1677,8 @@ nav button {
   gap: 8px;
 }
 .recent-open {
+  border-radius: 14px;
+  padding: 12px;
   width: 100%;
 }
 .home {
@@ -1642,6 +1700,8 @@ header #create,header #open,header #restore {
   display: none;
 }
 .home-heading {
+  margin-bottom: 16px;
+  gap: 16px;
   flex-wrap: wrap;
 }
 #nav-versions {
@@ -1756,3 +1816,25 @@ header #create,header #open,header #restore {
   max-width: 100%;
 }
 }
+
+.home-heading h2 {margin:0}
+
+.glyph-reference {display:flex;align-items:center;gap:12px}
+.glyph-reference img {width:56px;height:56px;border-radius:12px;object-fit:contain;background:white}
+
+.recent-row > .actions {margin:0;align-self:center;align-items:center}
+@media(max-width:740px){.recent-row > .actions {align-self:flex-end}}
+
+.brand-open {display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:14px;padding:8px;background:transparent;color:inherit;cursor:pointer}
+#project-panel {position:fixed;inset:auto;margin:0;width:248px;max-width:calc(100vw - 16px);max-height:calc(100vh - 84px);padding:6px;background:var(--surface);color:inherit;border:0;border-radius:18px;box-shadow:0 12px 40px #0003;overflow:auto;animation:enter var(--motion) var(--ease)}
+.project-actions {display:grid;grid-template-columns:1fr;gap:4px}
+.project-actions .control {height:42px;min-height:42px;width:100%;justify-content:flex-start;border-radius:12px;background:transparent;padding:9px 14px}
+.project-actions .control:hover,.project-actions .control:focus-visible {background:var(--hover)}
+#project-panel #settings-open {position:static;inset:auto;width:100%;height:42px;font-size:14px;padding:9px 14px;background:transparent;border-radius:12px}
+#project-panel #settings-open:hover,#project-panel #settings-open:focus-visible {background:var(--hover)}
+
+@media(max-width:740px){nav{height:156px;padding:4px 6px;grid-template-rows:44px 44px 40px;align-content:center}#nav-versions{grid-column:1 / -1}main{padding-bottom:188px}.home-mode main{padding-bottom:24px}}
+
+::-webkit-scrollbar-button {display:none;width:0;height:0}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner {background:transparent}
+::-webkit-scrollbar-thumb:active {background:var(--muted)}

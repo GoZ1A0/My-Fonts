@@ -1,6 +1,7 @@
 import '@material/web/all.js';
 import {t,locale,formatTime} from './i18n.js';
-import {setup,openMerge,versionsPage,mountVersionSelect,confirmDialog} from './studio.js';
+import {wordmark} from './brand.js';
+import {setup,chooseSampleMode,openMerge,versionsPage,mountVersionSelect,confirmDialog} from './studio.js';
 
 const api = window.myfonts;
 const $ = id => document.getElementById(id);
@@ -15,7 +16,8 @@ function on(id, action) {const element=$(id); if(element) element.onclick=()=>at
 function button(id,label,kind='outlined') {return `<button class="control ${kind==='filled'?'primary':kind==='text'?'text':''} ${id.startsWith('delete-')?'danger':''}" id="${id}">${label}</button>`;}
 function busy() {return state?.jobs.some(j=>['queued','running'].includes(j.status));}
 function active(key) {const all=state?.samples[key]||[];const cut=all.findLastIndex(v=>v.tombstone);return all.slice(cut+1).filter(v=>!v.deleted).at(-1);}
-function complete(cp) {return [1,2,3,4,5].every(i=>active(`${cp}:${i}`)?.approved);}
+function sampleSlots(){return state?.sample_mode==='single'?[1]:[1,2,3,4,5];}
+function complete(cp) {return sampleSlots().every(i=>active(`${cp}:${i}`)?.approved);}
 async function refresh(redraw=false) {
   const result=await rpc('state');state=result.project;root=result.root;
   if(!state){render();return;}
@@ -23,7 +25,7 @@ async function refresh(redraw=false) {
   $('progress').hidden=!busy();
   const job=state.jobs.at(-1);
   if(job) status(job.message);
-  const signature=JSON.stringify([state.templates.length,state.jobs.map(j=>[j.id,j.status]),state.fonts.length]);
+  const signature=JSON.stringify([state.templates.length,state.jobs.map(j=>[j.id,j.status]),state.fonts.length,state.version_head,state.target.version,state.experiment?.id]);
   if(!redraw&&!$('settings-panel').hidden)return;
   if(redraw || signature!==fingerprint){
     const draft=!redraw?[...$('main').querySelectorAll('input[id],textarea[id],select[id]')].map(e=>({id:e.id,value:e.value,checked:e.checked})):[];
@@ -37,7 +39,8 @@ function render(){
   renderEpoch++;
   document.body.classList.toggle('home-mode',!state);
   $('navigation').hidden=!state;
-  for(const id of ['create','open','restore','close-project'])$(id).hidden=!state;
+  for(const id of ['create','open','restore'])$(id).hidden=false;
+  $('close-project').hidden=!state;
   if(!state){homePage();return;}
   $('navigation').innerHTML=titles.map((t,i)=>`<button class="${page===i?'active':''}" data-page="${i}">${t}</button>`).join('');
   $('navigation').insertAdjacentHTML('beforeend','<div id="nav-versions"></div>');mountVersionSelect();
@@ -45,7 +48,7 @@ function render(){
   $('main').innerHTML=`<h1>${titles[page]}</h1>`;
   [templatePage,printPage,scanPage,reviewPage,buildPage,exportPage,versionsPage][page]();
 }
-async function create(){const paths=await api.dialog({properties:['openDirectory','createDirectory']});if(paths?.length){state=await rpc('create',{path:paths[0]});chosen='';selectedTemplate='';reviewSelected.clear();reviewSearch='';reviewFilter='scanned';page=0;await refresh(true);}}
+async function create(){const paths=await api.dialog({properties:['openDirectory','createDirectory']});if(paths?.length){const mode=await chooseSampleMode();if(!mode)return;state=await rpc('create',{path:paths[0],sample_mode:mode});chosen='';selectedTemplate='';reviewSelected.clear();reviewSearch='';reviewFilter='scanned';page=0;await refresh(true);}}
 async function open(){const paths=await api.dialog({properties:['openDirectory']});if(paths?.length){state=await rpc('open',{path:paths[0]});chosen='';selectedTemplate='';reviewSelected.clear();reviewSearch='';reviewFilter='scanned';page=0;await refresh(true);}}
 async function restore(){const paths=await api.dialog({properties:['openFile'],filters:[{name:'MyFonts',extensions:['myfonts']}]});if(!paths?.length)return;const folders=await api.dialog({properties:['openDirectory','createDirectory']});if(!folders?.length)return;state=await rpc('restore',{archive:paths[0],path:folders[0]});chosen='';selectedTemplate='';reviewSelected.clear();reviewSearch='';reviewFilter='scanned';page=0;await refresh(true);}
 on('close-project',async()=>{await rpc('close');state=null;chosen='';reviewSelected.clear();fingerprint='';render();status('');});
@@ -57,7 +60,7 @@ let historyLimit=20;
 function jobs(){
   const area=$('jobs');if(!area)return;
   const labels={complete:'已完成',running:'处理中',queued:'等待',paused:'已暂停',failed:'失败'};
-  const row=job=>`<div class="row job-row"><div class="job-content"><div class="job-heading"><span class="pill" data-status="${job.status}">${labels[job.status]}</span><span class="job-name">${{template:'模板',scan:'扫描',font:'字体',confirm:'样本确认'}[job.kind]}</span></div><time>${formatTime(job.created*1000)}</time>${job.status!=='complete'?`<p>${escape(job.message)}</p>`:''}${job.status==='complete'?`<details><summary>详情</summary><div data-user>${escape(JSON.stringify(job.result||{...job.payload,text:undefined,snapshot:undefined,items:undefined},null,2))}</div></details>`:''}</div>${job.status==='running'?button('pause-'+job.id,'暂停'):['paused','failed'].includes(job.status)&&!job.version_archived?button('resume-'+job.id,'继续 / 重试'):''}</div>`;
+  const row=job=>`<div class="row job-row"><div class="job-content"><div class="job-heading"><span class="pill" data-status="${job.status}">${labels[job.status]}</span><span class="job-name">${{template:'模板',scan:'扫描',font:'字体',confirm:'样本确认',sdt:'AI 字形候选'}[job.kind]}</span></div><time>${formatTime(job.created*1000)}</time>${job.status!=='complete'?`<p>${escape(job.message)}</p>`:''}${job.status==='complete'?`<details><summary>详情</summary><div data-user>${escape(JSON.stringify(job.result||{...job.payload,text:undefined,snapshot:undefined,items:undefined},null,2))}</div></details>`:''}</div>${job.status==='running'?button('pause-'+job.id,'暂停'):['paused','failed'].includes(job.status)&&!job.version_archived?button('resume-'+job.id,'继续 / 重试'):''}</div>`;
   const attention=state.jobs.filter(j=>j.status!=='complete'&&!j.version_archived).reverse(),history=state.jobs.filter(j=>j.status==='complete'||j.version_archived).reverse();
   area.innerHTML=attention.map(row).join('')+`<details id="job-history" ${localStorage.getItem('history-open')==='true'?'open':''}><summary>操作记录 <span>${history.length}</span></summary>${history.slice(0,historyLimit).map(row).join('')}${history.length>historyLimit?button('history-more','加载更多'):''}</details>`;
   $('job-history').ontoggle=()=>localStorage.setItem('history-open',String($('job-history').open));
@@ -100,6 +103,7 @@ function printPage(){
 function templateOptions(){return state.templates.map(t=>`<option value="${t.id}">${t.id.slice(0,10)} · ${t.pages} 页${t.missing?' · 补写':''}</option>`).join('');}
 function scanPage(){
   $('main').insertAdjacentHTML('beforeend',`<section class="card"><div class="controls"><label>模板<select id="scan-template">${templateOptions()}</select></label><label>重叠样本<select id="overlap-policy"><option value="keep">保留已确认样本</option><option value="new">作为新版本导入</option></select></label><label>DPI<input id="dpi" type="number" min="180" max="450" value="300"></label></div><div class="actions">${button('import-files','导入 PDF / 图片','filled')}${button('import-folder','导入文件夹')}${button('manual','手动页面矫正')}</div><div class="import-options"><label class="auto-setting"><input id="import-auto-confirm" type="checkbox" ${state.settings?.auto_confirm?'checked':''}>导入后自动确认合格样本</label></div></section>${jobArea()}<section class="card"><h2>扫描结果</h2><div id="reports"></div></section>`);
+  assistancePanel('scan');
   $('import-auto-confirm').onchange=()=>attempt(async()=>{state=await rpc('settings',{auto_confirm:$('import-auto-confirm').checked});});
   if(selectedTemplate&&state.templates.some(t=>t.id===selectedTemplate))$('scan-template').value=selectedTemplate;
   const start=async folder=>{const paths=await api.dialog({properties:folder?['openDirectory']:['openFile','multiSelections'],filters:folder?undefined:[{name:'扫描件',extensions:['pdf','png','jpg','jpeg','tif','tiff']}]});if(!paths.length)return;const files=folder?await rpc('folder_files',{path:paths[0]}):paths;selectedTemplate=$('scan-template').value;await rpc('start',{kind:'scan',payload:{files,template:selectedTemplate,dpi:Number($('dpi').value),overlap_policy:$('overlap-policy').value}});await refresh(true);};
@@ -111,7 +115,9 @@ const issueLabel={blank_or_very_pale:'空白或浅墨',touches_writing_edge:'笔
 let reviewFilter='scanned',reviewSearch='',reviewPageIndex=0,reviewSelected=new Set(),reviewRows=[],reviewVersion=0;
 function targetCodes(){return state?.target?.order||Object.keys(state?.characters||{});}
 function reviewPage(){
+  queueMicrotask(()=>assistancePanel('review'));
   $('main').insertAdjacentHTML('beforeend',`<section class="review-summary" id="review-summary"></section><section class="card"><div class="controls"><input id="search" placeholder="搜索字符" aria-label="搜索字符" value="${escape(reviewSearch)}"><label>筛选<select id="review-filter"><option value="scanned">已扫描</option><option value="all">工程全部</option><option value="pending">待确认</option><option value="confirmed">已确认</option><option value="missing">缺样本</option><option value="issues">质量提示</option></select></label><span id="result-count"></span></div><div class="actions">${button('select-results','全选筛选结果')}${button('clear-selection','取消全选')}${button('confirm-selection','确认所选','filled')}${button('auto-confirm','一键自动确认')}<span id="selection-count"></span></div><div class="char-picker" id="characters-list"></div><div class="row">${button('review-prev','上一页')}<span id="review-pagination"></span>${button('review-next','下一页')}</div></section><section class="card" id="samples"></section><section id="scope-history"></section><section id="batch-history"></section>${jobArea()}`);
+  $('review-filter').insertAdjacentHTML('beforeend','<option value="ai_pending">AI 待审</option><option value="rewrite">需补写</option><option value="genuine">真迹</option>');
   $('review-filter').value=reviewFilter;
   const change=()=>{reviewFilter=$('review-filter').value;reviewSearch=$('search').value;reviewSelected.clear();reviewPageIndex=0;drawReview();};
   $('review-filter').onchange=change;$('search').oninput=change;
@@ -121,7 +127,7 @@ function reviewPage(){
   on('review-prev',()=>{reviewPageIndex--;drawReview();});on('review-next',()=>{reviewPageIndex++;drawReview();});
   attempt(loadReview);jobs();
 }
-function filteredRows(){return reviewRows.filter(r=>(!reviewSearch||r.text.includes(reviewSearch)||`U+${Number(r.cp).toString(16)}`.toLowerCase().includes(reviewSearch.toLowerCase()))&&(reviewFilter==='all'||reviewFilter==='scanned'&&r.scanned||reviewFilter==='pending'&&r.pending>0||reviewFilter==='confirmed'&&r.approved===5||reviewFilter==='missing'&&r.missing.length||reviewFilter==='issues'&&r.issues>0));}
+function filteredRows(){return reviewRows.filter(r=>(!reviewSearch||r.text.includes(reviewSearch)||`U+${Number(r.cp).toString(16)}`.toLowerCase().includes(reviewSearch.toLowerCase()))&&(reviewFilter==='all'||reviewFilter==='scanned'&&r.scanned||reviewFilter==='pending'&&r.pending>0||reviewFilter==='confirmed'&&r.approved===sampleSlots().length||reviewFilter==='missing'&&r.missing.length||reviewFilter==='issues'&&r.issues>0||reviewFilter==='ai_pending'&&r.ai_pending||reviewFilter==='rewrite'&&r.rewrite||reviewFilter==='genuine'&&r.genuine));}
 async function loadReview(){
   const version=++reviewVersion,data=await rpc('review');if(version!==reviewVersion||!$('review-summary'))return;reviewRows=data.rows;
   const t=data.totals;$('review-summary').innerHTML=[['工程',`${t.characters} 字`],['已扫描',`${t.scanned} 字`],['已确认',`${t.approved}/${t.slots} 样本`],['缺样本',`${t.missing} 样本`]].map(([label,value])=>`<div><span>${label}</span><strong>${value}</strong></div>`).join('');
@@ -137,7 +143,7 @@ async function loadReview(){
 function drawReview(){
   const rows=filteredRows(),pages=Math.max(1,Math.ceil(rows.length/100));reviewPageIndex=Math.max(0,Math.min(reviewPageIndex,pages-1));
   if(!rows.some(r=>r.cp===chosen))chosen=rows[0]?.cp||'';
-  $('characters-list').innerHTML=rows.slice(reviewPageIndex*100,(reviewPageIndex+1)*100).map(r=>`<div class="character-tile ${chosen===r.cp?'selected':''}"><input type="checkbox" data-select="${r.cp}" aria-label="选择 ${escape(r.text)}" ${reviewSelected.has(r.cp)?'checked':''}><button data-char="${r.cp}" aria-label="查看 ${escape(r.text)}">${escape(r.text)}<span>${r.approved}/5</span></button></div>`).join('')||'<div class="empty-result">没有匹配字符</div>';
+  $('characters-list').innerHTML=rows.slice(reviewPageIndex*100,(reviewPageIndex+1)*100).map(r=>`<div class="character-tile ${chosen===r.cp?'selected':''}"><input type="checkbox" data-select="${r.cp}" aria-label="选择 ${escape(r.text)}" ${reviewSelected.has(r.cp)?'checked':''}><button data-char="${r.cp}" aria-label="查看 ${escape(r.text)}">${escape(r.text)}<span>${r.approved}/${sampleSlots().length}</span></button></div>`).join('')||'<div class="empty-result">没有匹配字符</div>';
   $('result-count').textContent=`${rows.length} 字`;$('review-pagination').textContent=`${reviewPageIndex+1} / ${pages}`;$('review-prev').disabled=reviewPageIndex===0;$('review-next').disabled=reviewPageIndex===pages-1;
   const selected=rows.filter(r=>reviewSelected.has(r.cp)),count=selected.reduce((n,r)=>n+r.confirmable,0),issues=selected.reduce((n,r)=>n+r.issues,0);
   $('selection-count').textContent=`已选 ${selected.length} 字 · 可确认 ${count} 样本${issues?` · 质量提示 ${issues}`:''}`;$('confirm-selection').disabled=!count;$('auto-confirm').disabled=!rows.some(r=>r.pending);
@@ -148,11 +154,14 @@ function drawReview(){
 let sampleViewVersion=0;
 async function showSamples(){
   const container=$('samples');if(!container)return;const cp=chosen,version=++sampleViewVersion;if(!cp){container.innerHTML='<div class="empty-result">没有匹配字符</div>';return;}
-  container.innerHTML=`<div class="row"><h2>${escape(String.fromCodePoint(Number(cp)))}</h2>${button('confirm-character','确认本字全部样本')}</div><div class="sample-grid">${[1,2,3,4,5].map(i=>{const s=active(`${cp}:${i}`);return `<div class="sample"><div class="sample-title">样本 ${i} · ${!s?'未扫描':s.approved?'已确认':'待确认'}</div>${s?`<img id="sample-img-${i}" alt="样本 ${i}">`:'<div class="missing-sample">缺样本</div>'}${(s?.flags||[]).map(f=>`<button class="quality-tag" data-quality="${i}">${escape(issueLabel[f]||f)}${s.quality_accepted?' · 已接受':''}</button>`).join('')}<div class="sample-actions">${button('edit-'+i,'编辑')}${s?button('confirm-'+i,'确认')+button('delete-'+i,'删除'):''}${s?`<select id="swap-${i}" aria-label="交换样本"><option value="">交换到…</option>${[1,2,3,4,5].filter(n=>n!==i).map(n=>`<option>${n}</option>`).join('')}</select>`:''}${button('undo-'+i,'撤销')}</div></div>`;}).join('')}</div>`;
+  container.innerHTML=`<div class="row"><div class="glyph-reference"><h2>${escape(String.fromCodePoint(Number(cp)))}</h2><img id="standard-glyph" alt="标准字形"></div>${button('confirm-character','确认本字全部样本')}</div><div class="sample-grid">${sampleSlots().map(i=>{const s=active(`${cp}:${i}`);return `<div class="sample"><div class="sample-title">样本 ${i} · ${!s?'未扫描':s.rejected?'需补写':s.approved?'已采用':s.source==='sdt'?'AI 待审':'待确认'}</div>${s?`<img id="sample-img-${i}" alt="样本 ${i}">`:'<div class="missing-sample">缺样本</div>'}${(s?.flags||[]).map(f=>`<button class="quality-tag" data-quality="${i}">${escape(issueLabel[f]||f)}${s.quality_accepted?' · 已接受':''}</button>`).join('')}<div class="sample-actions">${button('edit-'+i,'编辑')}${s?button('confirm-'+i,'确认')+button('delete-'+i,'删除'):''}${s?`<select id="swap-${i}" aria-label="交换样本"><option value="">交换到…</option>${sampleSlots().filter(n=>n!==i).map(n=>`<option>${n}</option>`).join('')}</select>`:''}${button('undo-'+i,'撤销')}${s?button('rewrite-'+i,'需补写'):''}${((state.candidates?.[`${cp}:${i}`]||[]).filter(c=>!c.rejected)).map(c=>button('candidate-'+c.id,c.source==='sdt'?'查看整字候选':'查看处理候选')).join('')}</div></div>`;}).join('')}</div>`;
+  rpc('reference_glyph',{character:String.fromCodePoint(Number(cp))}).then(url=>{if(version===sampleViewVersion&&$('standard-glyph'))$('standard-glyph').src=url;}).catch(error=>status(error.message));
   on('confirm-character',async()=>{await rpc('start',{kind:'confirm',payload:{method:'batch',codes:[cp]}});await refresh(true);});
-  for(const i of [1,2,3,4,5]){
+  for(const i of sampleSlots()){
     const key=`${cp}:${i}`,s=active(key),action=async(a,extra={})=>{state=await rpc('sample',{action:a,key,...extra});await loadReview();};
     on('edit-'+i,()=>edit(key));on('confirm-'+i,()=>action('approve'));on('delete-'+i,()=>action('delete'));on('undo-'+i,()=>action('undo'));
+    on('rewrite-'+i,async()=>{state=await rpc('mark_rewrite',{project_id:state.id,version:state.version_head,key});await loadReview();});
+    for(const candidate of state.candidates?.[key]||[])on('candidate-'+candidate.id,async()=>{await compareCandidate(key,candidate);});
     if($('swap-'+i))$('swap-'+i).onchange=()=>attempt(()=>action('swap',{other:`${cp}:${$('swap-'+i).value}`}));
     if(s)rpc('asset',{path:s.file}).then(url=>{if(version===sampleViewVersion&&$('sample-img-'+i))$('sample-img-'+i).src=url;}).catch(()=>{if(version===sampleViewVersion&&$('sample-img-'+i))$('sample-img-'+i).alt='文件缺失或损坏';});
   }
@@ -170,8 +179,10 @@ async function qualityDetail(key){
 
 function buildPage(){
   const ready=targetCodes().filter(complete).length;
-  $('main').insertAdjacentHTML('beforeend',`<section class="card"><div class="controls"><label>字体名称<input id="family" maxlength="80" value="${escape(state.family)}"></label><label>作者<input id="author" maxlength="80"></label><label>版本<input id="version" value="1.000"></label></div><div class="controls" style="margin-top:20px"><label>基线偏移<input id="baseline" type="number" min="-150" max="150" value="0"></label><label>字宽比例<input id="width-scale" type="number" min=".7" max="1.5" step=".05" value="1"></label><label>平滑<input id="smoothing" type="range" min="0" max="1" step=".05" value=".45"></label></div><div class="export-options"><div class="field-label">导出格式</div><div class="option-row"><label class="check-option"><input id="ttf" type="checkbox" checked>TTF</label><label class="check-option"><input id="otf" type="checkbox" checked>OTF</label><label class="check-option"><input id="woff2" type="checkbox" checked>WOFF2</label></div><div class="option-row"><label class="check-option"><input id="static" type="checkbox" checked>五款静态字体包</label><label class="check-option"><input id="subset" type="checkbox">仅导出已确认子集</label></div></div><div class="actions">${button('build','生成字体','filled')}<span>${ready} / ${targetCodes().length} 字已确认</span></div></section>${jobArea()}`);
-  on('build',async()=>{await rpc('start',{kind:'font',payload:{family:$('family').value,author:$('author').value,version:$('version').value,smoothing:Number($('smoothing').value),baseline_shift:Number($('baseline').value),width_scale:Number($('width-scale').value),static:$('static').checked,subset:$('subset').checked,formats:['ttf','otf','woff2'].filter(f=>$(f).checked)}});await refresh(true);});jobs();
+  $('main').insertAdjacentHTML('beforeend',`<section class="card"><div class="controls"><label>字体名称<input id="family" maxlength="80" value="${escape(state.family)}"></label><label>作者<input id="author" maxlength="80"></label><label>版本<input id="version" value="1.000"></label></div><div class="controls" style="margin-top:20px"><label>基线偏移<input id="baseline" type="number" min="-150" max="150" value="0"></label><label>字宽比例<input id="width-scale" type="number" min=".7" max="1.5" step=".05" value="1"></label><label>平滑<input id="smoothing" type="range" min="0" max="1" step=".05" value=".45"></label></div><div class="export-options"><div class="field-label">导出格式</div><div class="option-row"><label class="check-option"><input id="ttf" type="checkbox" checked>TTF</label><label class="check-option"><input id="otf" type="checkbox" checked>OTF</label><label class="check-option"><input id="woff2" type="checkbox" checked>WOFF2</label></div><div class="option-row"><label class="check-option"><input id="single-output" type="checkbox">导出单字形</label><label class="check-option"><input id="static" type="checkbox" checked>五款静态字体包</label><label class="check-option"><input id="subset" type="checkbox">仅导出已确认子集</label></div></div><div class="actions">${button('build','生成字体','filled')}<span>${ready} / ${targetCodes().length} 字已确认</span></div></section>${jobArea()}`);
+  if(state.sample_mode==='single'){$('single-output').checked=true;$('single-output').disabled=true;$('static').checked=false;$('static').disabled=true;}
+  $('single-output').onchange=()=>{$('static').disabled=$('single-output').checked;if($('single-output').checked)$('static').checked=false;};
+  on('build',async()=>{await rpc('start',{kind:'font',payload:{family:$('family').value,author:$('author').value,version:$('version').value,smoothing:Number($('smoothing').value),baseline_shift:Number($('baseline').value),width_scale:Number($('width-scale').value),static:$('static').checked,single:$('single-output').checked,subset:$('subset').checked,formats:['ttf','otf','woff2'].filter(f=>$(f).checked)}});await refresh(true);});jobs();
 }
 async function exportFile(source,extension){const destination=await api.dialog({save:true,defaultPath:source.split(/[\\/]/).at(-1),filters:[{name:extension.toUpperCase(),extensions:[extension]}]});if(destination){await rpc('export',{kind:'file',source,destination});status('已导出');}}
 function exportPage(){
@@ -248,13 +259,39 @@ on('apply-calibration',async()=>{if(controlPoints.length<4)throw Error('至少�
 
 render();
 window.addEventListener('myfonts-project-opened',()=>attempt(()=>refresh(true)));
-setInterval(async()=>{if(!state||polling)return;polling=true;try{await refresh();}catch(error){status(error.message);}finally{polling=false;}},1000);
+setInterval(async()=>{if(polling)return;polling=true;try{if(state){await refresh();}else{const latest=await rpc('state');if(latest.project)await refresh(true);}}catch(error){status(error.message);}finally{polling=false;}},1000);
 async function homePage(){
   $('project-name').textContent='';$('progress').hidden=true;
-  $('main').innerHTML=`<section class="home"><h1>MyFonts</h1><div class="actions home-actions">${button('welcome-create','新建工程','filled')}${button('welcome-open','打开工程')}</div><div class="home-heading"><h2>最近工程</h2>${button('add-existing','添加已有工程','text')}</div><div id="recent-projects"></div><div class="actions">${button('welcome-restore','恢复项目包','text')}</div><div id="home-error" role="alert" class="field-error"></div></section>`;
+  $('main').innerHTML=`<section class="home"><h1>${wordmark()}</h1><div class="actions home-actions">${button('welcome-create','新建工程','filled')}${button('welcome-open','打开工程')}</div><div class="home-heading"><h2>最近工程</h2>${button('add-existing','添加已有工程','text')}</div><div id="recent-projects"></div><div class="actions">${button('welcome-restore','恢复项目包','text')}</div><div id="home-error" role="alert" class="field-error"></div></section>`;
   const homeAction=fn=>async()=>{try{await fn();}catch(error){if($('home-error'))$('home-error').textContent=error.message;else status(error.message);}};
   on('welcome-create',homeAction(create));on('welcome-open',homeAction(open));on('add-existing',homeAction(open));on('welcome-restore',homeAction(restore));
   const records=await api.recent('list');if(state||!$('recent-projects'))return;
   $('recent-projects').innerHTML=records.map((r,i)=>`<div class="recent-row"><button class="recent-open" data-recent="${i}" ${r.available?'':'disabled'}><strong>${escape(r.name)}</strong><span title="${escape(r.path)}">${escape(r.path)}</span><time>${r.available?formatTime(r.opened):'目录不可用'}</time></button><div class="actions">${button('copy-recent-'+i,'复制目录','text')}${!r.available?button('locate-recent-'+i,'重新定位'):''}${button('remove-recent-'+i,'移除','text')}</div></div>`).join('')||'<div class="empty-result">暂无工程</div>';
   records.forEach((r,i)=>{const el=document.querySelector(`[data-recent="${i}"]`);el.onclick=homeAction(async()=>{state=await rpc('open',{path:r.path});chosen='';selectedTemplate='';page=0;reviewFilter='scanned';reviewSearch='';reviewSelected.clear();await refresh(true);});on('copy-recent-'+i,()=>api.recent('copy',r.path));on('remove-recent-'+i,async()=>{await api.recent('remove',r.path);await homePage();});on('locate-recent-'+i,homeAction(async()=>{const paths=await api.dialog({properties:['openDirectory']});if(paths?.length){state=await rpc('open',{path:paths[0]});await api.recent('remove',r.path);page=0;await refresh(true);}}));});
+}
+
+async function assistancePanel(kind){
+ const host=kind==='scan'?$('reports')?.closest('section'):$('samples');if(!host)return;
+ const section=document.createElement('section');section.className='card';section.id='assistant-tools';
+ section.innerHTML=`<h2>AI 辅助</h2><div class="controls"><label>处理方式<select id="ai-clean-method"><option value="threshold">阈值提取</option><option value="background">背景清理</option></select></label><label>提取阈值<input id="ai-threshold" type="number" min="1" max="254" value="180"></label></div><div class="actions">${button('ai-check','检查样本')}${button('ai-clean','提取清理候选')}${button('ai-bridge','断墨修复候选')}${button('ai-plan','更新真迹参考')}${button('ai-generate','生成整字候选')}${button('ai-rewrite','生成补写模板')}${button('ai-review','待审候选')}</div><div id="ai-plan-result" role="status"></div>`;
+ host.before(section);
+ if(state.experiment)$('ai-plan-result').textContent=`已确认参考 ${state.experiment.references.length} 字 · 待写 ${state.experiment.to_write}`;
+ const bound=async()=>{state=(await rpc('state')).project;return {project_id:state.id,version:state.version_head};};
+ const keys=()=>kind==='review'&&chosen?(reviewSelected.size?[...reviewSelected]:[chosen]).flatMap(cp=>sampleSlots().map(i=>`${cp}:${i}`)).filter(k=>active(k)):Object.keys(state.samples);
+ const versions=ks=>Object.fromEntries(ks.map(k=>[k,active(k)?.id]));
+ const process=async(operation,method)=>{const b=await bound(),ks=keys();await rpc(operation,{...b,keys:ks,sample_versions:versions(ks),...(method?{method,threshold:Number($('ai-threshold').value)}:{})});await refresh(true);};
+ on('ai-check',()=>process('review_samples'));
+ on('ai-clean',()=>process('repair_sample',$('ai-clean-method').value));
+ on('ai-bridge',()=>process('repair_sample','bridge'));
+ on('ai-plan',async()=>{const b=await bound(),config=await rpc('assistant_config');const plan=await rpc('plan_samples',{...b,count:config.reference_count,holdout:state.experiment?.holdout||''});$('ai-plan-result').textContent=`已确认参考 ${plan.references.length} 字 · 待写 ${plan.to_write}`;});
+ on('ai-generate',async()=>{const b=await bound();const text=kind==='review'?(reviewSelected.size?[...reviewSelected]:[chosen]).filter(Boolean).map(cp=>String.fromCodePoint(Number(cp))).join(''):targetCodes().filter(cp=>!complete(cp)).map(cp=>String.fromCodePoint(Number(cp))).join('');const r=await rpc('generate_candidates',{...b,text,idempotency_key:crypto.randomUUID()});status(`生成整字候选 · 手写补齐 ${r.unsupported}`);await refresh(true);});
+ on('ai-rewrite',async()=>{await rpc('build_rewrite_list',await bound());await refresh(true);});
+ on('ai-review',()=>{reviewFilter='ai_pending';navigate(3);});
+}
+async function compareCandidate(key,candidate){
+ const dialog=document.createElement('dialog');dialog.innerHTML=`<div class="dialog-head"><h2>候选比较</h2>${button('candidate-close','关闭')}</div><div class="quality-comparison"><figure><figcaption>当前字形</figcaption><img id="candidate-original" alt="当前字形"></figure><figure><figcaption>待审候选</figcaption><img id="candidate-image" alt="待审候选"></figure></div><div class="actions">${button('candidate-use','转入待确认')}${button('candidate-reject','拒绝')}</div>`;document.body.append(dialog);dialog.showModal();
+ const original=active(key);if(original)dialog.querySelector('#candidate-original').src=await rpc('asset',{path:original.file});dialog.querySelector('#candidate-image').src=await rpc('asset',{path:candidate.file});
+ dialog.querySelector('#candidate-close').onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();
+ dialog.querySelector('#candidate-reject').onclick=async()=>{await rpc('reject_candidate',{project_id:state.id,version:state.version_head,key,candidate_id:candidate.id});dialog.close();await refresh(true);};
+ dialog.querySelector('#candidate-use').onclick=async()=>{state=await rpc('select_candidate',{project_id:state.id,version:state.version_head,key,candidate_id:candidate.id});dialog.close();await loadReview();};
 }

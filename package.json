@@ -1,6 +1,6 @@
 {
   "name": "myfonts",
-  "version": "1.3.0",
+  "version": "1.5.0",
   "description": "Offline handwriting font studio",
   "main": "electron/main.cjs",
   "directories": {

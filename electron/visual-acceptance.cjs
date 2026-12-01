@@ -36,7 +36,7 @@ module.exports=async({window,rpc,output})=>{
   }
  }
  await page(4);
- await check('all export checkboxes have aligned labels',`[...document.querySelectorAll('.check-option')].length===5 && [...document.querySelectorAll('.check-option')].every(e=>getComputedStyle(e).alignItems==='center')`);
+ await check('all export checkboxes have aligned labels',`[...document.querySelectorAll('.check-option')].length===6 && [...document.querySelectorAll('.check-option')].every(e=>getComputedStyle(e).alignItems==='center')`);
  await page(2);await check('auto approval inside scan controls',`document.querySelector('#scan-template').closest('.card')===document.querySelector('#import-auto-confirm').closest('.card')`);
  await check('times display minutes only',`[...document.querySelectorAll('.job-row time')].every(e=>!/\d{1,2}:\d{2}:\d{2}/.test(e.textContent))`);
  await check('job time under task name',`[...document.querySelectorAll('.job-row')].every(e=>{const name=e.querySelector('.job-name').getBoundingClientRect(),time=e.querySelector('time').getBoundingClientRect();return Math.abs(name.x-time.x)<1&&time.y>=name.bottom;})`);

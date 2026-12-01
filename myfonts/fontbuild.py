@@ -168,11 +168,17 @@ def build_fonts(samples, directory, family, *, author="", version="1.000", forma
     glyphs = {".notdef": Glyph((((60, 0), (60, 690), (500, 690), (500, 0)),
                                ((130, 75), (430, 75), (430, 615), (130, 615))), 560, 60),
               "space": Glyph((), 300, 0), "uni3000": Glyph((), 1000, 0)}
+    counts = {len(masks) for masks in samples.values()}
+    if counts not in ({1}, {5}):
+        raise ValueError("所有字符须具有一致的一个或五个样本。")
+    single = counts == {1}
+    if single and static:
+        raise ValueError("单字形字体无五款变体包。")
     names = []
     for index, (codepoint, masks) in enumerate(sorted(samples.items()), 1):
-        if not 0 < codepoint <= 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF or codepoint in mapping or len(masks) != 5:
+        if not 0 < codepoint <= 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF or codepoint in mapping or len(masks) not in (1, 5):
             raise ValueError(f"U+{codepoint:04X} 必须有五个来自不同槽位的手写样本。")
-        variants = glyph_names(codepoint)
+        variants = glyph_names(codepoint)[:len(masks)]
         mapping[codepoint] = variants[0]
         names.append(variants)
         for name, outline in zip(variants, normalize(codepoint, masks, smoothing, baseline_shift, width_scale), strict=True):
@@ -180,7 +186,7 @@ def build_fonts(samples, directory, family, *, author="", version="1.000", forma
         if progress and (index % 25 == 0 or index == len(samples)):
             progress(f"提取轮廓 {index}/{len(samples)}")
 
-    features = feature_source(names)
+    features = None if single else feature_source(names)
     directory.mkdir(parents=True, exist_ok=True)
     written = []
     with tempfile.TemporaryDirectory(dir=directory) as temporary:
@@ -214,7 +220,7 @@ def build_fonts(samples, directory, family, *, author="", version="1.000", forma
                 required = len(samples) + 3 if "-Style" in name else expected
                 if font["maxp"].numGlyphs != required or font.getBestCmap().keys() != mapping.keys():
                     raise ValueError(f"字体没有保留预期的字形映射：{name}")
-                if "-Style" not in name and "GSUB" not in font:
+                if not single and "-Style" not in name and "GSUB" not in font:
                     raise ValueError(f"字体缺少变体表：{name}")
         for name in written:
             (staging / name).replace(directory / name)

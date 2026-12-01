@@ -66,7 +66,10 @@ def decode_payload(payload):
     return template_id, int(page, 36), geometry
 
 
-def make_manifest(text, paper, rows, cols, margin, mode, reference, preview_page=None):
+def make_manifest(text, paper, rows, cols, margin, mode, reference, preview_page=None, sample_count=5):
+    if sample_count not in (1, 5):
+        raise ValueError("样本数须为 1 或 5。")
+    grid_cols, grid_rows = (2, 1) if sample_count == 1 else (3, 2)
     width, height = PAPERS[paper]
     if not 1 <= rows <= 15 or not 1 <= cols <= 10:
         raise ValueError("行列数超出范围。")
@@ -76,8 +79,8 @@ def make_manifest(text, paper, rows, cols, margin, mode, reference, preview_page
     group_width = (width - margin * 2) // cols
     group_height = (bottom - top) // rows
     gap, label, frame = 1300, 2600, 500
-    side = min(15_000, (group_width - 4 * gap) // 3 - 2 * frame,
-               (group_height - 3 * gap) // 2 - label - 2 * frame)
+    side = min(15_000, (group_width - (grid_cols + 1) * gap) // grid_cols - 2 * frame,
+               (group_height - (grid_rows + 1) * gap) // grid_rows - label - 2 * frame)
     if side < 8000:
         raise ValueError("格位太小，调整行列或边距，使可写区域至少为 8 mm。")
     chars, ignored = characters(text)
@@ -91,6 +94,8 @@ def make_manifest(text, paper, rows, cols, margin, mode, reference, preview_page
                 "reference": reference, "rows": rows, "cols": cols, "margin_um": margin,
                 "recommended_dpi": 300, "side_um": side, "marker_dictionary": DICTIONARY,
                 "markers": markers, "qr_rects": qr_rects, "calibration_rects": calibration, "pages": []}
+    if sample_count == 1:
+        manifest["sample_count"] = 1
     cell_width, cell_height = side + 2 * frame, side + 2 * frame + label
     capacity = rows * cols
     total_pages = (len(chars) + capacity - 1) // capacity
@@ -99,11 +104,11 @@ def make_manifest(text, paper, rows, cols, margin, mode, reference, preview_page
         page_chars = []
         for position, char in enumerate(chars[first:first + capacity]):
             group_row, group_col = divmod(position, cols)
-            left = margin + group_col * group_width + (group_width - 3 * cell_width - 2 * gap) // 2
-            upper = top + group_row * group_height + (group_height - 2 * cell_height - gap) // 2
+            left = margin + group_col * group_width + (group_width - grid_cols * cell_width - (grid_cols - 1) * gap) // 2
+            upper = top + group_row * group_height + (group_height - grid_rows * cell_height - (grid_rows - 1) * gap) // 2
             boxes = []
-            for number in range(6):
-                row, col = divmod(number, 3)
+            for number in range(sample_count + 1):
+                row, col = divmod(number, grid_cols)
                 x, y = left + col * (cell_width + gap), upper + row * (cell_height + gap)
                 boxes.append({"slot_no": number, "outer_rect": [x, y, cell_width, cell_height],
                               "ink_rect": [x + frame, y + label + frame, side, side],
@@ -136,8 +141,10 @@ def load_manifest(path):
                 (manifest["width_um"], manifest["height_um"]) != PAPERS[manifest["paper"]] or
                 not manifest["pages"] or not re.fullmatch(r"[0-9a-f]{32}", manifest["template_id"])):
             raise ValueError("manifest 版式数据无效。")
+        if manifest.get("sample_count", 5) not in (1, 5):
+            raise ValueError("样本数无效。")
         for index, page in enumerate(manifest["pages"], 1):
-            if page["page_no"] != index or any([cell["slot_no"] for cell in entry["cells"]] != [1, 2, 3, 4, 5]
+            if page["page_no"] != index or any([cell["slot_no"] for cell in entry["cells"]] != list(range(1, manifest.get("sample_count", 5) + 1))
                                                 for entry in page["characters"]):
                 raise ValueError("manifest 页码或槽号无效。")
     except (KeyError, TypeError) as error:

@@ -35,20 +35,20 @@ def preview(config):
     count = len(chars)
     total = (count+max(1,rows*cols)-1)//max(1,rows*cols)
     number = min(max(1,int(config.get('page',1))),max(1,total))
-    manifest = make_manifest(text if chars else "永",paper,rows,cols,margin,mode,metadata,preview_page=number)
+    manifest = make_manifest(text if chars else "永",paper,rows,cols,margin,mode,metadata,preview_page=number, sample_count=config.get("sample_count",5))
     result = dict(count=count, capacity=rows*cols, pages=total, page=number, side_mm=manifest['side_um']/1000,
                   width_mm=manifest['width_um']/1000,height_mm=manifest['height_um']/1000)
     if config.get('metadata_only') or not total: return result
     manifest['template_id'] = 'DRAFT-PREVIEW'
     # A visibly non-importable draft identity occupies the same registration boxes.
     manifest['geometry_sha256'] = geometry_digest(manifest)
-    result['image'] = render_page(text,paper,rows,cols,margin,mode,font_name,number)
+    result['image'] = render_page(text,paper,rows,cols,margin,mode,font_name,number,config.get("sample_count",5))
     return result
 
 @lru_cache(maxsize=16)
-def render_page(text,paper,rows,cols,margin,mode,font_name,number):
+def render_page(text,paper,rows,cols,margin,mode,font_name,number,sample_count=5):
     font, metadata = reference(font_name)
-    manifest = make_manifest(text,paper,rows,cols,margin,mode,metadata,preview_page=number)
+    manifest = make_manifest(text,paper,rows,cols,margin,mode,metadata,preview_page=number,sample_count=sample_count)
     manifest['template_id'] = 'DRAFT-PREVIEW'
     manifest['geometry_sha256'] = geometry_digest(manifest)
     stream = io.BytesIO()
