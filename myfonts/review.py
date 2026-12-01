@@ -77,9 +77,9 @@ class ReviewMixin:
             missing = [i+1 for i,ok in enumerate(usable) if not ok]
             rows.append(dict(cp=cp, text=chr(int(cp)), scanned=bool(scanned), approved=approved, pending=pending,
                              missing=missing, issues=issues, confirmable=confirmable,
-                             ai_pending=any(v and v.get('source')=='sdt' and not v.get('approved') for v in slots),
+                             ai_pending=any(v and v.get('source')=='sdt' and not v.get('approved') for v in slots) or any(not c.get('rejected') for i in range(1,self.sample_count()+1) for c in self.state.get('candidates',{}).get(f'{cp}:{i}',[])),
                              rewrite=any(v and v.get('rejected') for v in slots),
-                             genuine=any(v and v.get('source')!='sdt' for v in slots)))
+                             genuine=any(self.genuine(v) for v in slots)))
             totals['scanned'] += bool(scanned)
             totals['approved'] += approved
             totals['pending'] += pending
@@ -120,7 +120,7 @@ class ReviewMixin:
                 reason = None
                 if item['key'].split(':')[0] not in allowed: reason = '已移出工程范围'
                 elif not v or v['id'] != item['version']: reason = '缺失或版本已变化'
-                elif payload.get('method') == 'auto' and v.get('source') == 'sdt': reason = 'AI 候选待人工确认'
+                elif payload.get('method') == 'auto' and not self.genuine(v) and v.get('generation_job'): reason = 'AI 候选待人工确认'
                 elif v.get('approved'): reason = '已确认'
                 elif not self.usable(v): reason = '文件损坏或缺失'
                 elif not self.usable(v, True): reason = '无有效笔迹'

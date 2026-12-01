@@ -2,6 +2,12 @@ const {app, BrowserWindow, ipcMain, dialog, shell, Menu, nativeTheme} = require(
 const {spawn} = require('node:child_process');
 const path = require('node:path');
 const readline = require('node:readline');
+if (!process.env.MYFONTS_PROFILE) {
+  const fs=require('node:fs'), previous=path.join(app.getPath('appData'),'myfonts'), current=path.join(app.getPath('appData'),'myfonts-v1.5');
+  fs.mkdirSync(current,{recursive:true});
+  for(const file of ['recent-projects.json','ai-settings.json'])if(fs.existsSync(path.join(previous,file))&&!fs.existsSync(path.join(current,file)))fs.copyFileSync(path.join(previous,file),path.join(current,file));
+  app.setPath('userData',current);
+}
 if (process.env.MYFONTS_PROFILE) {
   require('node:fs').mkdirSync(process.env.MYFONTS_PROFILE,{recursive:true});
   app.setPath('userData',process.env.MYFONTS_PROFILE);

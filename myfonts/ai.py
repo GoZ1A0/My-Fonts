@@ -23,7 +23,9 @@ def load_model_config(filename):
 class AIMixin:
     def ai_dispatch(self, operation, args):
         if operation == 'model_status':
-            config = load_model_config(args['model_config'])
+            filename=args.get('model_config') or self.local_config().get('model_config')
+            if not filename:return {'ready':False,'missing':['model_config']}
+            config = load_model_config(filename)
             required = ['python', 'repository', 'checkpoint', 'content_file']
             missing = [key for key in required if not Path(config.get(key, '')).exists()]
             if missing:
@@ -35,10 +37,12 @@ class AIMixin:
                                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             if probe.returncode:
                 raise ValueError(probe.stderr[-1000:])
-            return {'ready': True, 'device': config.get('device', 'cpu'), 'runtime': json.loads(probe.stdout), 'checkpoint_sha256': actual}
+            device=self.local_config()['device']
+            if device=='cuda' and not json.loads(probe.stdout)['cuda']:return {'ready':False,'missing':['CUDA device'],'device':device}
+            return {'ready': True, 'device': device, 'runtime': json.loads(probe.stdout), 'checkpoint_sha256': actual}
         if operation == 'get_project_status':
             return {'project_id': self.state['id'], 'version': self.state['version_head'],
-                    'sample_mode': self.state['sample_mode'], 'model_config': self.state['settings'].get('model_config'), 'review': self.review_data(),
+                    'sample_mode': self.state['sample_mode'], 'model_config': self.local_config().get('model_config'), 'review': self.review_data(),
                     'jobs': self.state['jobs'], 'experiment': self.state.get('experiment', {})}
         if operation == 'list_review_items':
             items = []
@@ -46,6 +50,9 @@ class AIMixin:
                 sample = self.active(key)
                 if sample:
                     items.append({'key': key, **sample})
+            for key,group in self.state.get('candidates',{}).items():
+                for candidate in group:
+                    if not candidate.get('rejected') and candidate.get('id')!=(self.active(key) or {}).get('id'):items.append({'key':key,**candidate,'staged':True})
             offset = max(0, int(args.get('offset', 0)))
             return {'total': len(items), 'items': items[offset:offset + 100]}
         if operation in {'get_job', 'cancel_job'}:
@@ -72,32 +79,24 @@ class AIMixin:
             self.save()
             self.version_commit('加入补写清单', 'review')
             return self.snapshot()
+        if operation == 'reject_candidate':
+            candidate=next(c for c in self.state.get('candidates',{}).get(args['key'],[]) if c['id']==args['candidate_id'])
+            candidate['rejected']=True
+            self.state['rewrite']=''.join(dict.fromkeys(self.state.get('rewrite','')+chr(int(args['key'].split(':')[0]))))
+            self.save();self.version_commit('拒绝候选','review');return self.snapshot()
         if operation == 'select_candidate':
             key = args['key']
             candidate = next(v for v in self.state.get('candidates', {}).get(key, []) if v['id'] == args['candidate_id'])
+            if candidate.get('rejected'): raise ValueError('该候选已拒绝。')
+            if candidate.get('parent_version') and (self.active(key) or {}).get('id')!=candidate['parent_version']:raise ValueError('原样本已变化，请重新生成处理候选。')
             if (self.active(key) or {}).get('id') != candidate['id']:
                 self.state['samples'].setdefault(key, []).append(candidate)
+            self.state['candidates'][key]=[c for c in self.state['candidates'][key] if c['id']!=candidate['id']]
             self.save()
             self.version_commit('选择 AI 候选', 'review')
             return self.snapshot()
         if operation == 'plan_samples':
-            count = max(1, min(128, int(args.get('count', 32))))
-            holdout = set(args.get('holdout', ''))
-            references = []
-            for cp in self.target_codes():
-                sample = self.active(f'{cp}:1')
-                if chr(int(cp)) not in holdout and sample and sample.get('approved') and sample.get('source') != 'sdt':
-                    references.append({'character': chr(int(cp)), 'sample_id': sample['id'], 'file': sample['file']})
-            preferred = '一二三人大小木林森水河山土日月明田回国中上下左右心想口问手打言语走进门间女好人你亻立站禾秋火灯目看耳闻'
-            ordered = list(dict.fromkeys(preferred + self.state['target']['text']))
-            existing = {r['character'] for r in references}
-            needed = ''.join(c for c in ordered if c in self.state['target']['text'] and c not in existing and c not in holdout)[:max(0, count-len(references))]
-            plan = {'id': uuid.uuid4().hex, 'references': references[:count], 'to_write': needed,
-                    'holdout': ''.join(dict.fromkeys(args.get('holdout', ''))),
-                    'rule': '常见结构代表字优先，复用已确认真迹，排除留出字', 'version': self.state['version_head']}
-            self.state['experiment'] = plan
-            self.save()
-            return plan
+            return self.reference_plan(args)
         if operation == 'build_rewrite_list':
             text = self.missing_text()
             for character in self.state.get('rewrite', ''):
@@ -105,7 +104,7 @@ class AIMixin:
                     text += character
             if not text:
                 return {'text': '', 'job_id': None}
-            identifier = self.dispatch('start', {'kind': 'template', 'payload': {'text': text, 'missing': True}})
+            identifier = self.dispatch('start', {'kind': 'template', 'payload': {'text': text, 'missing': True, 'explicit_rewrite': True}})
             return {'text': text, 'job_id': identifier}
         if operation == 'export_approved_font':
             identifier = self.dispatch('start', {'kind': 'font', 'payload': {
@@ -122,10 +121,12 @@ class AIMixin:
                     if job['payload']['fingerprint'] != fingerprint:
                         raise ValueError('幂等标识已用于不同请求。')
                     return {'job_id': job['id'], 'accepted': job['payload']['text']}
-            model_file = args.get('model_config') or self.state['settings'].get('model_config')
+            model_file = args.get('model_config') or self.local_config().get('model_config')
             if not model_file:
-                raise ValueError('请先在 AI 补字页导入模型配置。')
+                raise ValueError('请先在设置的 AI 辅助中导入模型配置。')
             config = load_model_config(model_file)
+            config['device'] = self.local_config()['device']
+            config['local_config_revision'] = self.local_config()['revision']
             for field in ['python', 'repository', 'checkpoint', 'content_file']:
                 if not Path(config[field]).exists():
                     raise ValueError('模型文件缺失：' + field)
@@ -141,21 +142,28 @@ class AIMixin:
             holdout = set(experiment.get('holdout', ''))
             valid = []
             for item in references:
-                sample = self.active(f'{ord(item["character"])}:1')
-                if item['character'] in holdout or not sample or not sample.get('approved') or sample['id'] != item['sample_id'] or sample.get('source') == 'sdt':
+                sample = self.active(item.get('key',f'{ord(item["character"])}:1'))
+                if item['character'] in holdout or not sample or not sample.get('approved') or sample['id'] != item['sample_id'] or not self.genuine(sample):
                     raise ValueError('参考真迹已变化或包含留出样本，请重新选字。')
+                if item.get('sha256') and hashlib.sha256(self.file(sample['file']).read_bytes()).hexdigest()!=item['sha256']:raise ValueError('参考图片已变化。')
                 valid.append(str(self.file(sample['file'])))
             if not valid:
                 raise ValueError('请先确认参考真迹并生成选字计划。')
             requested = ''.join(dict.fromkeys(args.get('text', self.state['target']['text'])))
-            supported = []
-            for char in requested:
-                try:
-                    char.encode('gb2312')
-                    if '\u4e00' <= char <= '\u9fff':
-                        supported.append(char)
-                except UnicodeEncodeError:
-                    pass
+            result = subprocess.run([config['python'], '-c', "import pickle,json,sys;print(json.dumps(list(pickle.load(open(sys.argv[1],'rb')))))",config['content_file']],capture_output=True,text=True,timeout=60,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            if result.returncode: raise ValueError('模型内容字库读取失败。')
+            coverage = set(json.loads(result.stdout))
+            supported = [c for c in requested if c in coverage]
+            frozen = self.root/'ai'/'references'/uuid.uuid4().hex
+            frozen.mkdir(parents=True)
+            from PIL import ImageOps
+            copied=[]
+            for index,file in enumerate(valid):
+                image=Image.open(file).convert('L');image.thumbnail((56,56))
+                canvas=Image.new('L',(64,64),255);canvas.paste(image,((64-image.width)//2,(64-image.height)//2))
+                destination=frozen/f'{index}.png';canvas.save(destination);copied.append(str(destination))
+            valid=copied
+            config['preprocessing_version']='fit-56-pad-64-v1'
             text = ''.join(supported)
             if not text:
                 raise ValueError('没有模型支持的目标汉字。')
@@ -201,13 +209,13 @@ class AIMixin:
                     image.verify()
                 key = f'{ord(char)}:1'
                 versions = self.state['samples'].setdefault(key, [])
-                if any(v.get('generation_job') == job['id'] for v in versions):
+                if any(v.get('generation_job') == job['id'] for v in versions + self.state.get('candidates',{}).get(key,[])):
                     continue
                 candidate = {'id': uuid.uuid4().hex, 'file': str(image_path.relative_to(self.root)),
                              'approved': False, 'source': 'sdt', 'generation_job': job['id'],
-                             'reference_versions': payload['reference_versions'], 'flags': [], 'created': time.time()}
+                             'reference_versions': payload['reference_versions'], 'model':payload['config'], 'flags': [], 'created': time.time()}
                 current = self.active(key)
-                if current and current.get('approved'):
+                if current:
                     self.state.setdefault('candidates', {}).setdefault(key, []).append(candidate)
                 else:
                     versions.append(candidate)

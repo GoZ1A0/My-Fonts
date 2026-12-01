@@ -1,5 +1,24 @@
 // Centralized UI translations. Form values and user-marked content are never translated.
 const pairs = `
+AI 辅助|AI assistance
+检查样本|Check samples
+提取清理候选|Create cleanup candidate
+断墨修复候选|Create gap repair candidate
+更新真迹参考|Update handwriting references
+生成整字候选|Generate replacement glyph
+待审候选|Review candidates
+校验模型|Validate model
+运行设备|Device
+参考字数|Reference characters
+导入后检查|Check after import
+未配置模型|Model not configured
+候选比较|Compare candidate
+当前字形|Current glyph
+转入待确认|Send to review
+拒绝|Reject
+查看整字候选|View replacement
+查看处理候选|View processed candidate
+
 工程菜单|Project menu
 
 导出单字形|Export single glyph

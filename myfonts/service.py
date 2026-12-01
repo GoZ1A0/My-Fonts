@@ -23,6 +23,7 @@ from .scan import import_scans, page_images
 from .fontbuild import build_fonts
 from .ownership import acquire, release
 from .ai import AIMixin
+from .assistance import AssistanceMixin, OPERATIONS
 from .review import ReviewMixin
 from .merge import MergeMixin, PRESETS
 from .versions import VersionMixin
@@ -31,7 +32,7 @@ from .quality import inspect_ink
 from .template_preview import preview
 
 
-class Service(AIMixin, ReviewMixin, MergeMixin, VersionMixin):
+class Service(AssistanceMixin, AIMixin, ReviewMixin, MergeMixin, VersionMixin):
     def __init__(self):
         self.project_handle = None
         self.root = None
@@ -114,6 +115,10 @@ class Service(AIMixin, ReviewMixin, MergeMixin, VersionMixin):
                     raise ValueError('不支持的项目版本。')
         self.root, self.state = root, state
         self.migrate_scope()
+        legacy_model = self.state["settings"].pop("model_config", None)
+        if legacy_model:
+            self.state["settings"]["legacy_model_config"] = legacy_model
+            if not self.local_config().get("model_config"): self.local_config({"model_config":legacy_model})
         for job in state['jobs']:
             if job['status'] in {'running','queued'}:
                 job['status'] = 'paused'
@@ -129,7 +134,7 @@ class Service(AIMixin, ReviewMixin, MergeMixin, VersionMixin):
             self.save()
 
     def start(self, kind, payload):
-        if kind == 'template' and payload.get('missing'):
+        if kind == 'template' and payload.get('missing') and not payload.get('explicit_rewrite'):
             payload = {**payload, 'text': self.missing_text()}
         with self.lock:
             if any(j['status'] in {'running','queued'} for j in self.state['jobs']):
@@ -245,12 +250,16 @@ class Service(AIMixin, ReviewMixin, MergeMixin, VersionMixin):
                     job['payload']['items'] = [item for item in self.confirmation_items(self.target_codes()) if (self.active(item['key']) or {}).get('job') == job['id']]
                     job['payload']['method'] = 'auto'
                     self.confirm_batch(job, progress)
+                if self.local_config()['auto_check']:
+                    self.run_assistance({'id':job['id'], 'payload':{'operation':'review_samples','keys':[k for k in self.state['samples'] if (self.active(k) or {}).get('job')==job['id']]}},progress)
                 job['report'] = str((folder/'scan-report.json').relative_to(self.root))
                 failures = [row for row in report['pages'] if row['status']=='failed']
                 if failures:
                     raise ValueError('；'.join(row['message'] for row in failures))
             elif job['kind'] == 'confirm':
                 result_message = self.confirm_batch(job, progress)
+            elif job['kind'] == 'assist':
+                self.run_assistance(job,progress)
             elif job['kind'] == 'sdt':
                 self.run_sdt(job, progress)
             elif job['kind'] == 'font':
@@ -269,7 +278,7 @@ class Service(AIMixin, ReviewMixin, MergeMixin, VersionMixin):
             else:
                 raise ValueError('未知任务类型。')
             job.update(status='complete', message=result_message if job['kind']=='confirm' else '已完成')
-            self.version_commit({'template':'生成模板','scan':'导入扫描','confirm':'样本确认','font':'生成字体','sdt':'AI 字形候选'}[job['kind']],job['kind'])
+            self.version_commit({'template':'生成模板','scan':'导入扫描','confirm':'样本确认','font':'生成字体','sdt':'AI 字形候选','assist':'样本辅助检查'}[job['kind']],job['kind'])
         except InterruptedError:
             job.update(status='paused', message='已暂停，已完成页面已保存')
         except Exception as error:
@@ -373,7 +382,9 @@ class Service(AIMixin, ReviewMixin, MergeMixin, VersionMixin):
 
     def dispatch(self, op, args=None):
         args = args or {}
-        if op in {"model_status", "mark_rewrite", "select_candidate", "get_project_status", "plan_samples", "generate_candidates", "get_job", "cancel_job", "list_review_items", "build_rewrite_list", "export_approved_font"}:
+        if op in OPERATIONS: return self.assistance_dispatch(op,args)
+        if op == 'model_status': return self.ai_dispatch(op,args)
+        if op in {"model_status", "mark_rewrite", "select_candidate", "reject_candidate", "get_project_status", "plan_samples", "generate_candidates", "get_job", "cancel_job", "list_review_items", "build_rewrite_list", "export_approved_font"}:
             if not self.state:
                 raise ValueError("请先打开工程。")
             return self.ai_dispatch(op, args)
@@ -476,7 +487,7 @@ class Service(AIMixin, ReviewMixin, MergeMixin, VersionMixin):
             if 'auto_confirm' in args:
                 self.state['settings']['auto_confirm'] = bool(args['auto_confirm'])
             if 'model_config' in args:
-                self.state['settings']['model_config'] = str(Path(args['model_config']).resolve())
+                self.local_config({'model_config':str(Path(args['model_config']).resolve())})
             self.save()
             return self.snapshot()
         if op=='scope':

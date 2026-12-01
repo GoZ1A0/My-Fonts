@@ -9,8 +9,14 @@ import urllib.request
 
 
 def endpoint_path():
-    profile = os.environ.get('MYFONTS_PROFILE') or str(Path(os.environ.get('APPDATA', Path.home())) / 'myfonts')
-    return Path(profile) / 'engine-endpoint.json'
+    profile = os.environ.get('MYFONTS_PROFILE') or str(Path(os.environ.get('APPDATA', Path.home())) / 'myfonts-v1.5')
+    profile=Path(profile)
+    if not os.environ.get('MYFONTS_PROFILE') and not (profile/'ai-settings.json').exists():
+        old=profile.parent/'myfonts'/'ai-settings.json'
+        if old.exists():
+            import shutil
+            profile.mkdir(parents=True,exist_ok=True);shutil.copy2(old,profile/'ai-settings.json')
+    return profile / 'engine-endpoint.json'
 
 
 def request(operation, arguments=None):

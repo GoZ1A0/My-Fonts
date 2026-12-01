@@ -9,6 +9,10 @@ import time
 from .broker import request
 
 TOOLS = {
+    'reference_pool': {'project_id':{'type':'string'},'version':{'type':'string'},'holdout':{'type':'string'}},
+    'review_samples': {'project_id':{'type':'string'},'version':{'type':'string'},'keys':{'type':'array','items':{'type':'string'}},'idempotency_key':{'type':'string'},'sample_versions':{'type':'object'}},
+    'repair_sample': {'project_id':{'type':'string'},'version':{'type':'string'},'keys':{'type':'array','items':{'type':'string'}},'idempotency_key':{'type':'string'},'sample_versions':{'type':'object'},'method':{'enum':['threshold','background','bridge']},'threshold':{'type':'integer'}},
+    'assistant_config': {},
     'model_status': {'model_config': {'type': 'string'}},
     'open_project': {'path': {'type': 'string'}},
     'get_project_status': {},
@@ -52,7 +56,7 @@ def handle(message):
         if version not in {'2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'}:
             version = '2025-03-26'
         return {'protocolVersion': version, 'capabilities': {'tools': {}},
-                'serverInfo': {'name': 'myfonts-local', 'version': '1.4.0'}}
+                'serverInfo': {'name': 'myfonts-local', 'version': '1.5.0'}}
     if method == 'ping':
         return {}
     if method == 'tools/list':

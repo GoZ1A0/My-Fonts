@@ -6,7 +6,7 @@ import {setup,chooseSampleMode,openMerge,versionsPage,mountVersionSelect,confirm
 const api = window.myfonts;
 const $ = id => document.getElementById(id);
 const escape = text => String(text ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const titles = ['模板生成','打印说明','导入扫描','样本校对','字体生成','预览导出','版本','AI 补字'];
+const titles = ['模板生成','打印说明','导入扫描','样本校对','字体生成','预览导出','版本'];
 let state = null, root = '', page = 0, chosen = '', selectedTemplate = '', fingerprint = '', polling = false;
 let previewFont = null, renderEpoch=0;
 const rpc = (op,args={}) => api.rpc(op,args);
@@ -46,7 +46,7 @@ function render(){
   $('navigation').insertAdjacentHTML('beforeend','<div id="nav-versions"></div>');mountVersionSelect();
   document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>navigate(Number(b.dataset.page)));
   $('main').innerHTML=`<h1>${titles[page]}</h1>`;
-  [templatePage,printPage,scanPage,reviewPage,buildPage,exportPage,versionsPage,aiPage][page]();
+  [templatePage,printPage,scanPage,reviewPage,buildPage,exportPage,versionsPage][page]();
 }
 async function create(){const paths=await api.dialog({properties:['openDirectory','createDirectory']});if(paths?.length){const mode=await chooseSampleMode();if(!mode)return;state=await rpc('create',{path:paths[0],sample_mode:mode});chosen='';selectedTemplate='';reviewSelected.clear();reviewSearch='';reviewFilter='scanned';page=0;await refresh(true);}}
 async function open(){const paths=await api.dialog({properties:['openDirectory']});if(paths?.length){state=await rpc('open',{path:paths[0]});chosen='';selectedTemplate='';reviewSelected.clear();reviewSearch='';reviewFilter='scanned';page=0;await refresh(true);}}
@@ -103,6 +103,7 @@ function printPage(){
 function templateOptions(){return state.templates.map(t=>`<option value="${t.id}">${t.id.slice(0,10)} · ${t.pages} 页${t.missing?' · 补写':''}</option>`).join('');}
 function scanPage(){
   $('main').insertAdjacentHTML('beforeend',`<section class="card"><div class="controls"><label>模板<select id="scan-template">${templateOptions()}</select></label><label>重叠样本<select id="overlap-policy"><option value="keep">保留已确认样本</option><option value="new">作为新版本导入</option></select></label><label>DPI<input id="dpi" type="number" min="180" max="450" value="300"></label></div><div class="actions">${button('import-files','导入 PDF / 图片','filled')}${button('import-folder','导入文件夹')}${button('manual','手动页面矫正')}</div><div class="import-options"><label class="auto-setting"><input id="import-auto-confirm" type="checkbox" ${state.settings?.auto_confirm?'checked':''}>导入后自动确认合格样本</label></div></section>${jobArea()}<section class="card"><h2>扫描结果</h2><div id="reports"></div></section>`);
+  assistancePanel('scan');
   $('import-auto-confirm').onchange=()=>attempt(async()=>{state=await rpc('settings',{auto_confirm:$('import-auto-confirm').checked});});
   if(selectedTemplate&&state.templates.some(t=>t.id===selectedTemplate))$('scan-template').value=selectedTemplate;
   const start=async folder=>{const paths=await api.dialog({properties:folder?['openDirectory']:['openFile','multiSelections'],filters:folder?undefined:[{name:'扫描件',extensions:['pdf','png','jpg','jpeg','tif','tiff']}]});if(!paths.length)return;const files=folder?await rpc('folder_files',{path:paths[0]}):paths;selectedTemplate=$('scan-template').value;await rpc('start',{kind:'scan',payload:{files,template:selectedTemplate,dpi:Number($('dpi').value),overlap_policy:$('overlap-policy').value}});await refresh(true);};
@@ -114,6 +115,7 @@ const issueLabel={blank_or_very_pale:'空白或浅墨',touches_writing_edge:'笔
 let reviewFilter='scanned',reviewSearch='',reviewPageIndex=0,reviewSelected=new Set(),reviewRows=[],reviewVersion=0;
 function targetCodes(){return state?.target?.order||Object.keys(state?.characters||{});}
 function reviewPage(){
+  queueMicrotask(()=>assistancePanel('review'));
   $('main').insertAdjacentHTML('beforeend',`<section class="review-summary" id="review-summary"></section><section class="card"><div class="controls"><input id="search" placeholder="搜索字符" aria-label="搜索字符" value="${escape(reviewSearch)}"><label>筛选<select id="review-filter"><option value="scanned">已扫描</option><option value="all">工程全部</option><option value="pending">待确认</option><option value="confirmed">已确认</option><option value="missing">缺样本</option><option value="issues">质量提示</option></select></label><span id="result-count"></span></div><div class="actions">${button('select-results','全选筛选结果')}${button('clear-selection','取消全选')}${button('confirm-selection','确认所选','filled')}${button('auto-confirm','一键自动确认')}<span id="selection-count"></span></div><div class="char-picker" id="characters-list"></div><div class="row">${button('review-prev','上一页')}<span id="review-pagination"></span>${button('review-next','下一页')}</div></section><section class="card" id="samples"></section><section id="scope-history"></section><section id="batch-history"></section>${jobArea()}`);
   $('review-filter').insertAdjacentHTML('beforeend','<option value="ai_pending">AI 待审</option><option value="rewrite">需补写</option><option value="genuine">真迹</option>');
   $('review-filter').value=reviewFilter;
@@ -152,14 +154,14 @@ function drawReview(){
 let sampleViewVersion=0;
 async function showSamples(){
   const container=$('samples');if(!container)return;const cp=chosen,version=++sampleViewVersion;if(!cp){container.innerHTML='<div class="empty-result">没有匹配字符</div>';return;}
-  container.innerHTML=`<div class="row"><div class="glyph-reference"><h2>${escape(String.fromCodePoint(Number(cp)))}</h2><img id="standard-glyph" alt="标准字形"></div>${button('confirm-character','确认本字全部样本')}</div><div class="sample-grid">${sampleSlots().map(i=>{const s=active(`${cp}:${i}`);return `<div class="sample"><div class="sample-title">样本 ${i} · ${!s?'未扫描':s.rejected?'需补写':s.approved?'已采用':s.source==='sdt'?'AI 待审':'待确认'}</div>${s?`<img id="sample-img-${i}" alt="样本 ${i}">`:'<div class="missing-sample">缺样本</div>'}${(s?.flags||[]).map(f=>`<button class="quality-tag" data-quality="${i}">${escape(issueLabel[f]||f)}${s.quality_accepted?' · 已接受':''}</button>`).join('')}<div class="sample-actions">${button('edit-'+i,'编辑')}${s?button('confirm-'+i,'确认')+button('delete-'+i,'删除'):''}${s?`<select id="swap-${i}" aria-label="交换样本"><option value="">交换到…</option>${sampleSlots().filter(n=>n!==i).map(n=>`<option>${n}</option>`).join('')}</select>`:''}${button('undo-'+i,'撤销')}${s?.source==='sdt'?button('rewrite-'+i,'需补写'):''}${(state.candidates?.[`${cp}:${i}`]||[]).map(c=>button('candidate-'+c.id,'查看 AI 候选')).join('')}</div></div>`;}).join('')}</div>`;
+  container.innerHTML=`<div class="row"><div class="glyph-reference"><h2>${escape(String.fromCodePoint(Number(cp)))}</h2><img id="standard-glyph" alt="标准字形"></div>${button('confirm-character','确认本字全部样本')}</div><div class="sample-grid">${sampleSlots().map(i=>{const s=active(`${cp}:${i}`);return `<div class="sample"><div class="sample-title">样本 ${i} · ${!s?'未扫描':s.rejected?'需补写':s.approved?'已采用':s.source==='sdt'?'AI 待审':'待确认'}</div>${s?`<img id="sample-img-${i}" alt="样本 ${i}">`:'<div class="missing-sample">缺样本</div>'}${(s?.flags||[]).map(f=>`<button class="quality-tag" data-quality="${i}">${escape(issueLabel[f]||f)}${s.quality_accepted?' · 已接受':''}</button>`).join('')}<div class="sample-actions">${button('edit-'+i,'编辑')}${s?button('confirm-'+i,'确认')+button('delete-'+i,'删除'):''}${s?`<select id="swap-${i}" aria-label="交换样本"><option value="">交换到…</option>${sampleSlots().filter(n=>n!==i).map(n=>`<option>${n}</option>`).join('')}</select>`:''}${button('undo-'+i,'撤销')}${s?button('rewrite-'+i,'需补写'):''}${((state.candidates?.[`${cp}:${i}`]||[]).filter(c=>!c.rejected)).map(c=>button('candidate-'+c.id,c.source==='sdt'?'查看整字候选':'查看处理候选')).join('')}</div></div>`;}).join('')}</div>`;
   rpc('reference_glyph',{character:String.fromCodePoint(Number(cp))}).then(url=>{if(version===sampleViewVersion&&$('standard-glyph'))$('standard-glyph').src=url;}).catch(error=>status(error.message));
   on('confirm-character',async()=>{await rpc('start',{kind:'confirm',payload:{method:'batch',codes:[cp]}});await refresh(true);});
   for(const i of sampleSlots()){
     const key=`${cp}:${i}`,s=active(key),action=async(a,extra={})=>{state=await rpc('sample',{action:a,key,...extra});await loadReview();};
     on('edit-'+i,()=>edit(key));on('confirm-'+i,()=>action('approve'));on('delete-'+i,()=>action('delete'));on('undo-'+i,()=>action('undo'));
     on('rewrite-'+i,async()=>{state=await rpc('mark_rewrite',{project_id:state.id,version:state.version_head,key});await loadReview();});
-    for(const candidate of state.candidates?.[key]||[])on('candidate-'+candidate.id,async()=>{state=await rpc('select_candidate',{project_id:state.id,version:state.version_head,key,candidate_id:candidate.id});await loadReview();});
+    for(const candidate of state.candidates?.[key]||[])on('candidate-'+candidate.id,async()=>{await compareCandidate(key,candidate);});
     if($('swap-'+i))$('swap-'+i).onchange=()=>attempt(()=>action('swap',{other:`${cp}:${$('swap-'+i).value}`}));
     if(s)rpc('asset',{path:s.file}).then(url=>{if(version===sampleViewVersion&&$('sample-img-'+i))$('sample-img-'+i).src=url;}).catch(()=>{if(version===sampleViewVersion&&$('sample-img-'+i))$('sample-img-'+i).alt='文件缺失或损坏';});
   }
@@ -268,15 +270,28 @@ async function homePage(){
   records.forEach((r,i)=>{const el=document.querySelector(`[data-recent="${i}"]`);el.onclick=homeAction(async()=>{state=await rpc('open',{path:r.path});chosen='';selectedTemplate='';page=0;reviewFilter='scanned';reviewSearch='';reviewSelected.clear();await refresh(true);});on('copy-recent-'+i,()=>api.recent('copy',r.path));on('remove-recent-'+i,async()=>{await api.recent('remove',r.path);await homePage();});on('locate-recent-'+i,homeAction(async()=>{const paths=await api.dialog({properties:['openDirectory']});if(paths?.length){state=await rpc('open',{path:paths[0]});await api.recent('remove',r.path);page=0;await refresh(true);}}));});
 }
 
-function aiPage(){
- const versionArgs=async()=>{const latest=await rpc('state');state=latest.project;return {project_id:state.id,version:state.version_head};};
- $('main').insertAdjacentHTML('beforeend',`<section class="card"><div class="controls"><label>参考字数<input id="ai-count" type="number" min="1" max="128" value="32"></label><button id="ai-plan" class="control">建议手写字单</button><button id="ai-print" class="control">打印建议字单</button></div><label>留出字<textarea id="ai-holdout" data-user>${escape(state.experiment?.holdout||'')}</textarea></label><div id="ai-plan-result" data-user></div></section><section class="card"><div class="actions"><button id="ai-config" class="control">导入模型配置</button><span id="ai-model" data-user></span></div><label>生成目标<textarea id="ai-text" data-user>${escape(targetCodes().filter(cp=>!complete(cp)).map(cp=>String.fromCodePoint(Number(cp))).join(''))}</textarea></label><div class="actions"><button id="ai-generate" class="control primary">生成候选</button><button id="ai-review" class="control">校对候选</button><button id="ai-rewrite" class="control">生成补写模板</button></div><div id="ai-result" role="status"></div></section>${jobArea()}`);
- let plan=state.experiment;
- const display=()=>{$('ai-plan-result').textContent=plan?`已确认参考 ${plan.references.length} 字 · 待写 ${plan.to_write}`:'';};display();
- const updateModel=()=>{$('ai-model').textContent=localStorage.getItem('sdt-model-config')||'请选择模型配置文件';};updateModel();
- on('ai-plan',async()=>{plan=await rpc('plan_samples',{...await versionArgs(),count:Number($('ai-count').value),holdout:$('ai-holdout').value});display();});
- on('ai-print',async()=>{if(!plan?.to_write)throw Error('请先生成包含待写字的计划。');await rpc('start',{kind:'template',payload:{text:plan.to_write,scope_action:'keep'}});await refresh(true);});
- on('ai-config',async()=>{const files=await api.dialog({properties:['openFile'],filters:[{name:'SDT 模型配置',extensions:['json']}]});if(files.length){const model=await rpc('model_status',{model_config:files[0]});if(!model.ready)throw Error('模型资源缺失：'+model.missing.join(', '));state=await rpc('settings',{model_config:files[0]});localStorage.setItem('sdt-model-config',files[0]);$('ai-model').textContent=`就绪 · ${model.device} · PyTorch ${model.runtime.torch}`;}});
- on('ai-generate',async()=>{const config=state.settings?.model_config||localStorage.getItem('sdt-model-config');if(!config)throw Error('请先导入模型配置。');const result=await rpc('generate_candidates',{...await versionArgs(),model_config:config,text:$('ai-text').value,idempotency_key:crypto.randomUUID()});$('ai-result').textContent=`任务 ${result.job_id} · 手写补齐 ${result.unsupported}`;await refresh(true);});
- on('ai-review',()=>{reviewFilter='ai_pending';reviewSearch='';navigate(3);});on('ai-rewrite',async()=>{await rpc('build_rewrite_list',await versionArgs());await refresh(true);});jobs();
+async function assistancePanel(kind){
+ const host=kind==='scan'?$('reports')?.closest('section'):$('samples');if(!host)return;
+ const section=document.createElement('section');section.className='card';section.id='assistant-tools';
+ section.innerHTML=`<h2>AI 辅助</h2><div class="actions">${button('ai-check','检查样本')}${button('ai-clean','提取清理候选')}${button('ai-bridge','断墨修复候选')}${button('ai-plan','更新真迹参考')}${button('ai-generate','生成整字候选')}${button('ai-rewrite','生成补写模板')}${button('ai-review','待审候选')}</div><div id="ai-plan-result" role="status"></div>`;
+ host.before(section);
+ if(state.experiment)$('ai-plan-result').textContent=`已确认参考 ${state.experiment.references.length} 字 · 待写 ${state.experiment.to_write}`;
+ const bound=async()=>{state=(await rpc('state')).project;return {project_id:state.id,version:state.version_head};};
+ const keys=()=>kind==='review'&&chosen?sampleSlots().map(i=>`${chosen}:${i}`).filter(k=>active(k)):Object.keys(state.samples);
+ const versions=ks=>Object.fromEntries(ks.map(k=>[k,active(k)?.id]));
+ const process=async(operation,method)=>{const b=await bound(),ks=keys();await rpc(operation,{...b,keys:ks,sample_versions:versions(ks),...(method?{method}:{})});await refresh(true);};
+ on('ai-check',()=>process('review_samples'));
+ on('ai-clean',()=>process('repair_sample','threshold'));
+ on('ai-bridge',()=>process('repair_sample','bridge'));
+ on('ai-plan',async()=>{const b=await bound(),config=await rpc('assistant_config');const plan=await rpc('plan_samples',{...b,count:config.reference_count,holdout:state.experiment?.holdout||''});$('ai-plan-result').textContent=`已确认参考 ${plan.references.length} 字 · 待写 ${plan.to_write}`;});
+ on('ai-generate',async()=>{const b=await bound();const text=kind==='review'?(reviewSelected.size?[...reviewSelected]:[chosen]).filter(Boolean).map(cp=>String.fromCodePoint(Number(cp))).join(''):targetCodes().filter(cp=>!complete(cp)).map(cp=>String.fromCodePoint(Number(cp))).join('');const r=await rpc('generate_candidates',{...b,text,idempotency_key:crypto.randomUUID()});status(`生成整字候选 · 手写补齐 ${r.unsupported}`);await refresh(true);});
+ on('ai-rewrite',async()=>{await rpc('build_rewrite_list',await bound());await refresh(true);});
+ on('ai-review',()=>{reviewFilter='ai_pending';navigate(3);});
+}
+async function compareCandidate(key,candidate){
+ const dialog=document.createElement('dialog');dialog.innerHTML=`<div class="dialog-head"><h2>候选比较</h2>${button('candidate-close','关闭')}</div><div class="quality-comparison"><figure><img id="candidate-original" alt="当前字形"></figure><figure><img id="candidate-image" alt="待审候选"></figure></div><div class="actions">${button('candidate-use','转入待确认')}${button('candidate-reject','拒绝')}</div>`;document.body.append(dialog);dialog.showModal();
+ const original=active(key);if(original)dialog.querySelector('#candidate-original').src=await rpc('asset',{path:original.file});dialog.querySelector('#candidate-image').src=await rpc('asset',{path:candidate.file});
+ dialog.querySelector('#candidate-close').onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();
+ dialog.querySelector('#candidate-reject').onclick=async()=>{await rpc('reject_candidate',{project_id:state.id,version:state.version_head,key,candidate_id:candidate.id});dialog.close();await refresh(true);};
+ dialog.querySelector('#candidate-use').onclick=async()=>{state=await rpc('select_candidate',{project_id:state.id,version:state.version_head,key,candidate_id:candidate.id});dialog.close();await loadReview();};
 }

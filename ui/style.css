@@ -34,8 +34,8 @@
 
 * {
   box-sizing: border-box;
-  scrollbar-width: thin;
-  scrollbar-color: var(--muted) transparent;
+  scrollbar-width: auto;
+  scrollbar-color: auto;
 }
 
 body {
@@ -94,6 +94,7 @@ body[data-theme=black] .wordmark-white {
   flex: 1;
   min-height: 0;
   margin: 0 8px 8px;
+  padding: 18px 6px;
   border-radius: 24px;
   background: var(--page);
   overflow: hidden;
@@ -149,7 +150,7 @@ nav button.active {
 main {
   flex: 1;
   overflow: auto;
-  padding: 26px 28px 36px;
+  padding: 8px 22px 18px;
   min-width: 0;
   scrollbar-gutter: stable;
 }
@@ -977,8 +978,8 @@ input:focus-visible,select:focus-visible,textarea:focus-visible {
 
 #settings-panel {
   position: absolute;
-  inset: 0;
-  padding: 28px max(24px,calc((100vw - 950px)/2));
+  inset: 18px 6px;
+  padding: 10px max(24px,calc((100vw - 950px)/2));
   overflow: auto;
   z-index: 5;
   animation: enter var(--motion) var(--ease);
@@ -1268,8 +1269,8 @@ dialog[open] {
 }
 
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-thumb {
@@ -1833,3 +1834,7 @@ header #create,header #open,header #restore {
 #project-panel #settings-open:hover,#project-panel #settings-open:focus-visible {background:var(--hover)}
 
 @media(max-width:740px){nav{height:156px;padding:4px 6px;grid-template-rows:44px 44px 40px;align-content:center}#nav-versions{grid-column:1 / -1}main{padding-bottom:188px}.home-mode main{padding-bottom:24px}}
+
+::-webkit-scrollbar-button {display:none;width:0;height:0}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner {background:transparent}
+::-webkit-scrollbar-thumb:active {background:var(--muted)}

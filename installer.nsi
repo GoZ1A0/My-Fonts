@@ -30,7 +30,7 @@ Section
   CreateShortcut "$DESKTOP\MyFonts.lnk" "$INSTDIR\MyFonts.exe" "" "$INSTDIR\resources\ui\assets\brand\app.ico"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MyFonts" "DisplayName" "MyFonts"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MyFonts" "DisplayVersion" "1.4.1"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MyFonts" "DisplayVersion" "1.5.0"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MyFonts" "DisplayIcon" "$INSTDIR\MyFonts.exe,0"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MyFonts" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
   installation_complete:

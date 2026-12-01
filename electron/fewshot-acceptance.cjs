@@ -66,10 +66,10 @@ module.exports = async ({window, rpc, folder, output}) => {
   await wait(`document.fonts.size>0`);
   await check('single font loads for rendering',`[...document.fonts].some(f=>f.family==='MyFontsPreview'&&f.status==='loaded')`);
   await shot('single-font-preview');
-  await run(`document.querySelector('[data-page="7"]').click()`);
+  await run(`document.querySelector('[data-page="3"]').click()`);
   await wait(`document.querySelector('#ai-plan')`);
   await run(`document.querySelector('#ai-plan').click()`);
-  await wait(`document.querySelector('#ai-plan-result').textContent.includes('已确认参考 1')`);
+  await wait(`document.querySelector('#ai-plan-result').textContent.includes('已确认参考 0')`);
   await shot('ai-workspace');
   if(process.env.MYFONTS_SHARED_CLIENT){
     const spawn=require('node:child_process').spawn;
@@ -82,7 +82,7 @@ module.exports = async ({window, rpc, folder, output}) => {
     await rpc('close');await rpc('open',{path:process.env.MYFONTS_REVIEW_PROJECT});
     await run(`window.dispatchEvent(new Event('myfonts-project-opened'))`);
     await delay(300);
-    await run(`document.querySelector('[data-page="7"]').click();document.querySelector('#ai-review').click()`);
+    await run(`document.querySelector('[data-page="3"]').click();document.querySelector('#ai-review').click()`);
     await wait(`document.querySelector('#result-count')?.textContent==='100 字'`);
     await check('AI review entry shows 100 pending candidates',`document.querySelector('#review-filter').value==='ai_pending'&&(await window.myfonts.rpc('state')).project.target.count===115`);
     await shot('real-ai-review');
