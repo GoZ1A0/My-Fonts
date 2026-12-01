@@ -105,7 +105,7 @@ class AssistanceMixin:
                 folder=self.root/'assistance'/job['id'];folder.mkdir(parents=True,exist_ok=True)
                 file=folder/(key.replace(':','-')+'.png');image.save(file)
                 candidate={'id':uuid.uuid4().hex,'file':str(file.relative_to(self.root)),'approved':False,'source':'ai_repair' if method=='bridge' else 'cleanup',
-                           'parent_version':source['id'],'processing':{'method':method,'threshold':args.get('threshold',180),'version':'cleanup-1'},
+                           'parent_version':source['id'],'scan_origin':self.genuine(source),'raw_file':source.get('raw_file') or source['file'],'template':source.get('template'),'processing':{'method':method,'threshold':args.get('threshold',180),'version':'cleanup-1'},
                            'flags':[r['flag'] for r in inspect_ink(np.array(image))],'generation_job':job['id']}
                 with self.lock:
                     group=self.state.setdefault('candidates',{}).setdefault(key,[])

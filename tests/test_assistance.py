@@ -33,7 +33,7 @@ class AssistanceTests(unittest.TestCase):
     def test_repair_preserves_original_until_accept(self):
         result=self.s.dispatch('repair_sample',{**self.bound(),'keys':['26410:3'],'sample_versions':{'26410:3':'real'},'method':'threshold'})
         self.finish(result);self.assertEqual(self.s.active('26410:3')['id'],'real')
-        candidate=self.s.state['candidates']['26410:3'][0];self.assertFalse(candidate['approved']);self.assertTrue(self.s.genuine(candidate))
+        candidate=self.s.state['candidates']['26410:3'][0];self.assertFalse(candidate['approved']);self.assertTrue(self.s.genuine(candidate));self.assertTrue(candidate['scan_origin']);self.assertEqual(candidate['raw_file'],'ink.png')
         listed=self.s.ai_dispatch('list_review_items',{})
         self.assertTrue(any(c.get('staged') for c in listed['items']))
         self.assertTrue(next(r for r in self.s.review_data()['rows'] if r['cp']=='26410')['ai_pending'])

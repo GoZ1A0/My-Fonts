@@ -71,6 +71,22 @@ module.exports = async ({window, rpc, folder, output}) => {
   await run(`document.querySelector('#ai-plan').click()`);
   await wait(`document.querySelector('#ai-plan-result').textContent.includes('已确认参考 0')`);
   await shot('ai-workspace');
+  await check('AI integrated; versions last',`document.querySelectorAll('nav [data-page]').length===7&&document.querySelector('nav [data-page="6"]').textContent.includes('版本')`);
+  await run(`document.querySelector('#ai-clean').click()`);
+  await wait(`(await window.myfonts.rpc('state')).project.jobs.at(-1).status==='complete'&&document.querySelector('[id^="candidate-"]')`);
+  await run(`document.querySelector('[id^="candidate-"]').click()`);
+  await wait(`document.querySelector('#candidate-image')?.naturalWidth>0`);
+  await delay(240);
+  await shot('cleanup-comparison');
+  await run(`document.querySelector('#candidate-use').click()`);
+  await wait(`!document.querySelector('#candidate-use')`);
+  await check('cleanup remains pending until user approval',`!(await window.myfonts.rpc('state')).project.samples[Object.keys((await window.myfonts.rpc('state')).project.samples)[0]].at(-1).approved`);
+  await run(`document.querySelector('#confirm-1').click()`);
+  await wait(`(await window.myfonts.rpc('state')).project.samples[Object.keys((await window.myfonts.rpc('state')).project.samples)[0]].at(-1).approved`);
+  await run(`document.querySelector('#undo-1').click()`);
+  await wait(`(await window.myfonts.rpc('state')).project.samples[Object.keys((await window.myfonts.rpc('state')).project.samples)[0]].at(-1).source==='editor'`);
+  checks.push('cleanup comparison, user adoption and undo');
+
   if(process.env.MYFONTS_SHARED_CLIENT){
     const spawn=require('node:child_process').spawn;
     await new Promise((resolve,reject)=>{const child=spawn('node',[process.env.MYFONTS_SHARED_CLIENT],{windowsHide:true,env:{...process.env,MYFONTS_TEST_ENGINE:path.join(process.resourcesPath,'engine','MyFontsEngine.exe')},stdio:['ignore','pipe','pipe']});let messages='';child.stdout.on('data',chunk=>messages+=chunk);child.stderr.on('data',chunk=>messages+=chunk);child.on('error',reject);child.on('exit',code=>{fs.writeFileSync(path.join(output,'shared-client.txt'),messages);code===0?resolve():reject(Error(messages));});});

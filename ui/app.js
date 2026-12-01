@@ -289,7 +289,7 @@ async function assistancePanel(kind){
  on('ai-review',()=>{reviewFilter='ai_pending';navigate(3);});
 }
 async function compareCandidate(key,candidate){
- const dialog=document.createElement('dialog');dialog.innerHTML=`<div class="dialog-head"><h2>候选比较</h2>${button('candidate-close','关闭')}</div><div class="quality-comparison"><figure><img id="candidate-original" alt="当前字形"></figure><figure><img id="candidate-image" alt="待审候选"></figure></div><div class="actions">${button('candidate-use','转入待确认')}${button('candidate-reject','拒绝')}</div>`;document.body.append(dialog);dialog.showModal();
+ const dialog=document.createElement('dialog');dialog.innerHTML=`<div class="dialog-head"><h2>候选比较</h2>${button('candidate-close','关闭')}</div><div class="quality-comparison"><figure><figcaption>当前字形</figcaption><img id="candidate-original" alt="当前字形"></figure><figure><figcaption>待审候选</figcaption><img id="candidate-image" alt="待审候选"></figure></div><div class="actions">${button('candidate-use','转入待确认')}${button('candidate-reject','拒绝')}</div>`;document.body.append(dialog);dialog.showModal();
  const original=active(key);if(original)dialog.querySelector('#candidate-original').src=await rpc('asset',{path:original.file});dialog.querySelector('#candidate-image').src=await rpc('asset',{path:candidate.file});
  dialog.querySelector('#candidate-close').onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();
  dialog.querySelector('#candidate-reject').onclick=async()=>{await rpc('reject_candidate',{project_id:state.id,version:state.version_head,key,candidate_id:candidate.id});dialog.close();await refresh(true);};
