@@ -15,12 +15,14 @@ import zipfile
 
 import cv2
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageDraw, ImageFont
 
 from .layout import load_manifest, write_json, geometry_digest, characters
 from .template import generate, ASSETS
 from .scan import import_scans, page_images
 from .fontbuild import build_fonts
+from .ownership import acquire, release
+from .ai import AIMixin
 from .review import ReviewMixin
 from .merge import MergeMixin, PRESETS
 from .versions import VersionMixin
@@ -29,13 +31,17 @@ from .quality import inspect_ink
 from .template_preview import preview
 
 
-class Service(ReviewMixin, MergeMixin, VersionMixin):
+class Service(AIMixin, ReviewMixin, MergeMixin, VersionMixin):
     def __init__(self):
+        self.project_handle = None
         self.root = None
         self.state = None
         self.lock = threading.RLock()
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.events = {}
+
+    def __del__(self):
+        release(getattr(self, "project_handle", None))
 
     def file(self, relative):
         path = (self.root / relative).resolve()
@@ -52,7 +58,25 @@ class Service(ReviewMixin, MergeMixin, VersionMixin):
         with self.lock:
             return json.loads(json.dumps(self.state)) if self.state else None
 
-    def open(self, path, create=False):
+    def open(self, path, create=False, sample_mode="variants"):
+        resolved = Path(path).resolve()
+        if resolved == self.root:
+            if create:
+                raise ValueError('目录已有项目。')
+            return self._open_project(path, create, sample_mode)
+        handle = acquire(resolved)
+        try:
+            result = self._open_project(path, create, sample_mode)
+        except Exception:
+            release(handle)
+            raise
+        release(self.project_handle)
+        self.project_handle = handle
+        return result
+
+    def _open_project(self, path, create=False, sample_mode="variants"):
+        if sample_mode not in {"single", "variants"}:
+            raise ValueError("工程模式无效。")
         if self.state and any(j['status'] in {'running','queued'} for j in self.state['jobs']):
             raise ValueError('请先暂停当前项目的任务。')
         root = Path(path).resolve()
@@ -60,7 +84,7 @@ class Service(ReviewMixin, MergeMixin, VersionMixin):
         if create and (root / 'project.sqlite').exists():
             raise ValueError('目录已有项目。')
         if create:
-            state = {'schema_version': 2, 'id': uuid.uuid4().hex, 'name': root.name, 'family': root.name,
+            state = {'sample_mode': sample_mode, 'schema_version': 2, 'id': uuid.uuid4().hex, 'name': root.name, 'family': root.name,
                      'templates': [], 'characters': {}, 'samples': {}, 'jobs': [], 'fonts': [], 'exports': [], 'log': []}
         elif not (root / 'project.sqlite').exists() and (root / 'project.myfonts.json').exists():
             legacy=json.loads((root/'project.myfonts.json').read_text(encoding='utf-8'))
@@ -153,7 +177,8 @@ class Service(ReviewMixin, MergeMixin, VersionMixin):
                     rows=int(payload.get('rows',5)), cols=int(payload.get('cols',3)), mode=payload.get('mode','blank'),
                     margin=int(float(payload.get('margin',24))*1000),
                     font_path=ASSETS / payload.get('reference','NotoSansCJKsc-Regular.otf'), progress=progress,
-                    charset=payload.get('preset','custom') if not payload.get('missing') else 'custom')
+                    charset=payload.get('preset','custom') if not payload.get('missing') else 'custom',
+                    sample_count=self.sample_count())
                 record = {'id': manifest['template_id'], 'pdf': str(pdf.relative_to(self.root)),
                           'manifest': str(manifest_path.relative_to(self.root)), 'pages': len(manifest['pages']),
                           'mode': manifest['mode'], 'created': time.time(), 'missing': payload.get('missing',False)}
@@ -226,6 +251,8 @@ class Service(ReviewMixin, MergeMixin, VersionMixin):
                     raise ValueError('；'.join(row['message'] for row in failures))
             elif job['kind'] == 'confirm':
                 result_message = self.confirm_batch(job, progress)
+            elif job['kind'] == 'sdt':
+                self.run_sdt(job, progress)
             elif job['kind'] == 'font':
                 snapshot = payload['snapshot']
                 selected = {int(cp): [self.file(p) for p in paths] for cp, paths in snapshot.items()}
@@ -238,11 +265,11 @@ class Service(ReviewMixin, MergeMixin, VersionMixin):
                     'omitted_characters':payload.get('omitted',[]),'configuration':{k:v for k,v in payload.items() if k!='snapshot'}})
                 self.state['family']=payload['family']
                 self.state['fonts'].append({'id':job['id'], 'family':payload['family'], 'created':time.time(),
-                    'snapshot':snapshot, 'files':[str((directory/f).relative_to(self.root)) for f in files]})
+                    'snapshot':snapshot, 'sample_count':len(next(iter(snapshot.values()))), 'files':[str((directory/f).relative_to(self.root)) for f in files]})
             else:
                 raise ValueError('未知任务类型。')
             job.update(status='complete', message=result_message if job['kind']=='confirm' else '已完成')
-            self.version_commit({'template':'生成模板','scan':'导入扫描','confirm':'样本确认','font':'生成字体'}[job['kind']],job['kind'])
+            self.version_commit({'template':'生成模板','scan':'导入扫描','confirm':'样本确认','font':'生成字体','sdt':'AI 字形候选'}[job['kind']],job['kind'])
         except InterruptedError:
             job.update(status='paused', message='已暂停，已完成页面已保存')
         except Exception as error:
@@ -264,9 +291,12 @@ class Service(ReviewMixin, MergeMixin, VersionMixin):
         key = args['key']
         current = self.active(key)
         if args['action']=='approve':
-            if not self.usable(current, True):
+            if not self.usable({**(current or {}), 'rejected': False}, True):
                 raise ValueError('样本缺失或无有效笔迹，请编辑或补写。')
             self.approve_version(current, 'manual', uuid.uuid4().hex)
+            codepoint = key.split(':')[0]
+            if all((self.active(f'{codepoint}:{slot}') or {}).get('approved') for slot in range(1, self.sample_count()+1)):
+                self.state['rewrite'] = self.state.get('rewrite', '').replace(chr(int(key.split(':')[0])), '')
         elif args['action']=='delete':
             self.state['samples'].setdefault(key,[]).append({'tombstone':True,'id':uuid.uuid4().hex})
         elif args['action']=='undo':
@@ -343,9 +373,23 @@ class Service(ReviewMixin, MergeMixin, VersionMixin):
 
     def dispatch(self, op, args=None):
         args = args or {}
+        if op in {"model_status", "mark_rewrite", "select_candidate", "get_project_status", "plan_samples", "generate_candidates", "get_job", "cancel_job", "list_review_items", "build_rewrite_list", "export_approved_font"}:
+            if not self.state:
+                raise ValueError("请先打开工程。")
+            return self.ai_dispatch(op, args)
         if self.state and any(j['status'] in {'running','queued'} for j in self.state['jobs']) and op in {'sample','restore','create','open'}:
             raise ValueError('请先暂停或等待当前任务。')
         if op=='licenses': return '\n\n'.join(p.read_text(encoding='utf-8') for p in ASSETS.glob('OFL-*.txt'))
+        if op == 'reference_glyph':
+            char = args['character']
+            if len(char) != 1:
+                raise ValueError('请选择一个字符。')
+            image = Image.new('L', (128,128), 255)
+            font = ImageFont.truetype(str(ASSETS/'NotoSansCJKsc-Regular.otf'), 96)
+            ImageDraw.Draw(image).text((64,64), char, font=font, anchor='mm', fill=0)
+            stream = io.BytesIO()
+            image.save(stream, format='PNG')
+            return 'data:image/png;base64,' + base64.b64encode(stream.getvalue()).decode()
         if op=='text_file':
             path=Path(args['path'])
             if path.stat().st_size>4_000_000: raise ValueError('文本文件超过 4 MB。')
@@ -354,7 +398,7 @@ class Service(ReviewMixin, MergeMixin, VersionMixin):
             from .scan import matched_files
             return [str(p) for p in matched_files([Path(args['path'])], True)]
         if op=='create':
-            return self.open(args['path'],True)
+            return self.open(args['path'],True,args.get('sample_mode','variants'))
         if op=='open':
             return self.open(args['path'])
         if op=='restore':
@@ -404,6 +448,8 @@ class Service(ReviewMixin, MergeMixin, VersionMixin):
             for event in self.events.values(): event.set()
             self.pool.shutdown(wait=True)
             self.save()
+            release(self.project_handle)
+            self.project_handle = None
             self.root = self.state = None
             self.pool = ThreadPoolExecutor(max_workers=1)
             self.events = {}
@@ -422,6 +468,7 @@ class Service(ReviewMixin, MergeMixin, VersionMixin):
             self.save()
             return True
         if op=='template_preview':
+            args = {**args, 'sample_count': self.sample_count()}
             config = dict(args)
             if config.get('missing'): config['text'] = self.missing_text()
             return preview(config)
@@ -450,7 +497,7 @@ class Service(ReviewMixin, MergeMixin, VersionMixin):
             if args['kind']=='template':
                 p = args['payload']
                 text = self.missing_text() if p.get('missing') else p['text']
-                preview({**p, 'text':text, 'metadata_only':True})
+                preview({**p, 'text':text, 'metadata_only':True, 'sample_count':self.sample_count()})
                 chars, _ = characters(text)
                 if not chars: raise ValueError('没有需要书写的字符。')
                 if self.target_codes() and not p.get('missing') and p.get('scope_action','keep') == 'keep' and any(str(ord(c)) not in self.target_codes() for c in chars):
@@ -459,12 +506,16 @@ class Service(ReviewMixin, MergeMixin, VersionMixin):
                 selected={}
                 missing=[]
                 for cp in self.target_codes():
-                    slots=[self.active(f'{cp}:{i}') for i in range(1,6)]
+                    slots=[self.active(f'{cp}:{i}') for i in range(1,self.sample_count()+1)]
+                    if args['payload'].get('single'):
+                        slots=next(([v] for v in slots if self.usable(v, True) and v.get('approved')), [None])
                     if any(not self.usable(v, True) or not v.get('approved') for v in slots): missing.append(cp)
                     else: selected[cp]=[v['file'] for v in slots]
                 if missing and not args['payload'].get('subset'):
-                    raise ValueError(f'{len(missing)} 个字符尚未补齐并确认五个样本。')
+                    raise ValueError(f'{len(missing)} 个字符尚未补齐并确认所需样本。')
                 if not selected: raise ValueError('没有已确认的完整字符可生成字体。')
+                if self.sample_count()==1 or args['payload'].get('single'):
+                    args['payload']['static']=False
                 args['payload']['snapshot']=selected
                 args['payload']['omitted']=missing
             return self.start(args['kind'],args['payload'])
@@ -476,6 +527,14 @@ class Service(ReviewMixin, MergeMixin, VersionMixin):
 
 
 def main():
+    if "--broker" in sys.argv:
+        from .broker import serve
+        serve()
+        return
+    if "--mcp" in sys.argv:
+        from .mcp import main as mcp_main
+        mcp_main()
+        return
     if hasattr(sys.stdin,'reconfigure'):
         sys.stdin.reconfigure(encoding='utf-8')
         sys.stdout.reconfigure(encoding='utf-8')

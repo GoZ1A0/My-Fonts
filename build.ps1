@@ -3,26 +3,31 @@ Set-Location -LiteralPath $PSScriptRoot
 $env:PYTHONPATH = (Resolve-Path .runtime).Path
 node node_modules/esbuild/bin/esbuild ui/app.js --bundle --format=esm --outfile=ui/bundle.js
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-python -m PyInstaller --noconfirm --console --name MyFontsEngine --paths .runtime --add-data 'myfonts/assets;myfonts/assets' --collect-all pypdfium2 --collect-all cv2 worker.py
+$engineStage = Join-Path $PSScriptRoot ('output/engine-stage-' + [guid]::NewGuid().ToString('N'))
+$env:MYFONTS_ENGINE_STAGE = $engineStage
+python -m PyInstaller --distpath $engineStage --noconfirm --console --name MyFontsEngine --paths .runtime --add-data 'myfonts/assets;myfonts/assets' --add-data "myfonts/sdt_worker.py;myfonts" --hidden-import myfonts.broker --hidden-import myfonts.mcp --collect-all pypdfium2 --collect-all cv2 worker.py
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 @'
 from pathlib import Path
 import json
 import shutil
 root=Path.cwd()
-destination=root/'dist/MyFontsDesktop'
+version=json.loads((root/'package.json').read_text())['version']
+destination=root/'dist'/('MyFonts-'+version)
 if destination.exists():
     if destination.resolve().parent != (root/'dist').resolve(): raise ValueError('Invalid staging path')
     shutil.rmtree(destination)
 shutil.copytree(root/'node_modules/electron/dist',destination)
 (destination/'electron.exe').rename(destination/'MyFonts.exe')
 resources=destination/'resources'
-shutil.copytree(root/'dist/MyFontsEngine',resources/'engine')
+import os
+shutil.copytree(Path(os.environ['MYFONTS_ENGINE_STAGE'])/'MyFontsEngine',resources/'engine')
 shutil.copytree(root/'ui',resources/'ui',ignore=shutil.ignore_patterns('app.js'))
 (resources/'app/electron').mkdir(parents=True)
 shutil.copy(root/'electron/main.cjs',resources/'app/electron/main.cjs')
 shutil.copy(root/'electron/preload.cjs',resources/'app/electron/preload.cjs')
 shutil.copy(root/'electron/acceptance.cjs',resources/'app/electron/acceptance.cjs')
+shutil.copy(root/'electron/fewshot-acceptance.cjs',resources/'app/electron/fewshot-acceptance.cjs')
 shutil.copy(root/'electron/window-appearance.cjs',resources/'app/electron/window-appearance.cjs')
 shutil.copy(root/'electron/visual-acceptance.cjs',resources/'app/electron/visual-acceptance.cjs')
 (resources/'app/package.json').write_text(json.dumps({'name':'myfonts','version':json.loads((root/'package.json').read_text())['version'],'main':'electron/main.cjs'}))
@@ -34,6 +39,5 @@ for folder in sorted((p for p in destination.rglob('*') if p.is_dir()),key=lambd
 (root/'output/uninstall-files.nsh').write_text('\n'.join(lines),encoding='utf-8')
 '@ | python -
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-icacls 'dist\MyFontsDesktop' /grant '*S-1-15-2-1:(OI)(CI)(RX)'
-& .\output\tools\nsis-3.11\makensis.exe /V2 installer.nsi
+& .\output\tools\nsis-3.11\makensis.exe /V2 ('/DAPP_STAGE=dist\MyFonts-' + (Get-Content package.json -Raw | ConvertFrom-Json).version) installer.nsi
 exit $LASTEXITCODE

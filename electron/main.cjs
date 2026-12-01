@@ -12,12 +12,15 @@ let child, window, sequence = 0;
 app.on('second-instance',()=>{if(window){window.show();window.focus();}});
 const pending = new Map();
 const base = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
-function rpc(op, args = {}) {
-  return new Promise((resolve, reject) => {
-    const id = ++sequence;
-    pending.set(id, {resolve, reject});
-    child.stdin.write(JSON.stringify({id, op, args}) + '\n');
+async function rpc(op, args = {}) {
+  const endpoint = JSON.parse(require('node:fs').readFileSync(path.join(app.getPath('userData'),'engine-endpoint.json'),'utf8'));
+  const response = await fetch(`http://127.0.0.1:${endpoint.port}/rpc`, {
+    method:'POST', headers:{Authorization:'Bearer '+endpoint.token,'Content-Type':'application/json'},
+    body:JSON.stringify({op,args})
   });
+  const result = await response.json();
+  if(result.error) throw new Error(result.error);
+  return result.result;
 }
 const fs = require('node:fs');
 function historyPath(){return path.join(app.getPath('userData'),'recent-projects.json');}
@@ -33,22 +36,14 @@ async function projectRpc(op,args={}){
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   const engine = app.isPackaged ? path.join(base, 'engine', 'MyFontsEngine.exe') : path.join(base,'dist','MyFontsEngine','MyFontsEngine.exe');
-  child = spawn(engine, [], {windowsHide: true, stdio: ['pipe','pipe','pipe'], env: {...process.env, PYTHONUTF8:'1'}});
-  child.on('error', error => dialog.showErrorBox('MyFonts 引擎无法启动', error.message));
-  child.stderr.on('data', data => console.error(String(data)));
-  child.on('exit', () => {
-    for (const item of pending.values()) item.reject(new Error('处理引擎已退出，请重新打开软件。'));
-    pending.clear();
-  });
-  readline.createInterface({input:child.stdout}).on('line', line => {
-    try {
-      const result = JSON.parse(line), waiter = pending.get(result.id);
-      if (waiter) {
-        pending.delete(result.id);
-        if (result.error) {const error=new Error(result.error);error.code=result.error_code;waiter.reject(error);} else waiter.resolve(result.result);
-      }
-    } catch (error) { console.error(error); }
-  });
+  try { await rpc('state'); }
+  catch {
+    child = spawn(engine, ['--broker'], {windowsHide:true, detached:true, stdio:'ignore',env:{...process.env,MYFONTS_PROFILE:app.getPath('userData'),PYTHONUTF8:'1'}});
+    child.on('error',error=>dialog.showErrorBox('MyFonts',error.message));child.unref();
+    let ready=false;
+    for(let i=0;i<200;i++) {try {await rpc('state');ready=true;break;} catch {await new Promise(r=>setTimeout(r,100));}}
+    if(!ready) throw new Error('工程引擎启动超时。');
+  }
   ipcMain.handle('rpc', (_, op, args) => projectRpc(op,args));
   ipcMain.handle('recent', (_, action, folder) => {
     if(action==='remove')writeRecent(readRecent().filter(r=>r.path.toLowerCase()!==path.resolve(folder).toLowerCase()));
@@ -105,7 +100,7 @@ app.whenReady().then(async () => {
   if (process.argv.includes('--acceptance-test')) {
     const offset=process.argv.indexOf('--acceptance-test');
     try {
-      await require('./acceptance.cjs')({window,rpc:projectRpc,folder:process.argv[offset+1],output:process.argv[offset+2]});
+      await require(process.argv.includes('--fewshot-test')?'./fewshot-acceptance.cjs':'./acceptance.cjs')({window,rpc:projectRpc,folder:process.argv[offset+1],output:process.argv[offset+2]});
       app.quit();
     } catch(error) {
       fs.mkdirSync(process.argv[offset+2],{recursive:true});
@@ -143,4 +138,3 @@ app.whenReady().then(async () => {
   }
 });
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => {if(child) child.stdin.end();});

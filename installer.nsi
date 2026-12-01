@@ -1,4 +1,7 @@
 Unicode True
+!ifndef APP_STAGE
+!define APP_STAGE "dist\MyFontsDesktop"
+!endif
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 !include "LogicLib.nsh"
@@ -13,8 +16,7 @@ RequestExecutionLevel user
 !insertmacro MUI_LANGUAGE "SimpChinese"
 Section
   SetOutPath "$INSTDIR"
-  File /r /x "*.log" /x "smoke*" "dist\MyFontsDesktop\*"
-  ExecWait '"$SYSDIR\icacls.exe" "$INSTDIR" /grant "*S-1-15-2-1:(OI)(CI)(RX)"'
+  File /r /x "*.log" /x "smoke*" "${APP_STAGE}\*"
   ${GetParameters} $R0
   ClearErrors
   ${GetOptions} $R0 "/TEST" $R1

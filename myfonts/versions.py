@@ -6,7 +6,7 @@ import sqlite3
 import time
 import uuid
 
-VERSION_FIELDS = ('target','characters','samples','template_config','settings','confirmation_batches','family')
+VERSION_FIELDS = ('experiment','candidates','rewrite','sample_mode','target','characters','samples','template_config','settings','confirmation_batches','family')
 
 class VersionMixin:
     def version_commit(self, label, kind='manual'):
@@ -44,6 +44,7 @@ class VersionMixin:
                 for key in VERSION_FIELDS:
                     if key in selected['snapshot']: self.state[key]=copy.deepcopy(selected['snapshot'][key])
                     elif key in self.state: self.state.pop(key)
+                self.state.setdefault('sample_mode', 'variants')
                 self.state['version_head']=identifier
                 for job in self.state['jobs']:
                     if job['status'] in {'paused','failed'}:

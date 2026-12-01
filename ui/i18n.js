@@ -1,5 +1,38 @@
 // Centralized UI translations. Form values and user-marked content are never translated.
 const pairs = `
+工程菜单|Project menu
+
+导出单字形|Export single glyph
+
+需补写|Needs rewriting
+真迹|Handwritten
+查看 AI 候选|View AI candidate
+标准字形|Reference glyph
+AI 字形候选|AI candidates
+就绪|Ready
+任务|Task
+手写补齐|Write manually
+已确认参考|Confirmed references
+待写|To write
+请选择模型配置文件|Select a model configuration
+
+工程模式|Project mode
+单字形|Single glyph
+五样本变体|Five variants
+AI 补字|AI glyphs
+AI 待审|AI review
+已采用|Accepted
+参考字数|Reference count
+建议手写字单|Plan references
+打印建议字单|Print references
+留出字|Held-out characters
+导入模型配置|Import model configuration
+生成目标|Target characters
+生成候选|Generate candidates
+校对候选|Review candidates
+生成补写模板|Print rewrites
+请选择模型配置文件|Select a model configuration
+
 默认收起|Collapsed by default
 默认展开|Expanded by default
 开源许可|Open source licenses
