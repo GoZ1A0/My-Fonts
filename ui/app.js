@@ -1,5 +1,6 @@
 import '@material/web/all.js';
 import {t,locale,formatTime} from './i18n.js';
+import {wordmark} from './brand.js';
 import {setup,chooseSampleMode,openMerge,versionsPage,mountVersionSelect,confirmDialog} from './studio.js';
 
 const api = window.myfonts;
@@ -259,7 +260,7 @@ window.addEventListener('myfonts-project-opened',()=>attempt(()=>refresh(true)))
 setInterval(async()=>{if(polling)return;polling=true;try{if(state){await refresh();}else{const latest=await rpc('state');if(latest.project)await refresh(true);}}catch(error){status(error.message);}finally{polling=false;}},1000);
 async function homePage(){
   $('project-name').textContent='';$('progress').hidden=true;
-  $('main').innerHTML=`<section class="home"><h1>MyFonts</h1><div class="actions home-actions">${button('welcome-create','新建工程','filled')}${button('welcome-open','打开工程')}</div><div class="home-heading"><h2>最近工程</h2>${button('add-existing','添加已有工程','text')}</div><div id="recent-projects"></div><div class="actions">${button('welcome-restore','恢复项目包','text')}</div><div id="home-error" role="alert" class="field-error"></div></section>`;
+  $('main').innerHTML=`<section class="home"><h1>${wordmark()}</h1><div class="actions home-actions">${button('welcome-create','新建工程','filled')}${button('welcome-open','打开工程')}</div><div class="home-heading"><h2>最近工程</h2>${button('add-existing','添加已有工程','text')}</div><div id="recent-projects"></div><div class="actions">${button('welcome-restore','恢复项目包','text')}</div><div id="home-error" role="alert" class="field-error"></div></section>`;
   const homeAction=fn=>async()=>{try{await fn();}catch(error){if($('home-error'))$('home-error').textContent=error.message;else status(error.message);}};
   on('welcome-create',homeAction(create));on('welcome-open',homeAction(open));on('add-existing',homeAction(open));on('welcome-restore',homeAction(restore));
   const records=await api.recent('list');if(state||!$('recent-projects'))return;

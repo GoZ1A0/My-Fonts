@@ -1,4 +1,4 @@
-const {app, BrowserWindow, ipcMain, dialog, shell, Menu} = require('electron');
+const {app, BrowserWindow, ipcMain, dialog, shell, Menu, nativeTheme} = require('electron');
 const {spawn} = require('node:child_process');
 const path = require('node:path');
 const readline = require('node:readline');
@@ -34,6 +34,7 @@ async function projectRpc(op,args={}){
 }
 
 app.whenReady().then(async () => {
+  app.setAppUserModelId('MyFonts');
   Menu.setApplicationMenu(null);
   const engine = app.isPackaged ? path.join(base, 'engine', 'MyFontsEngine.exe') : path.join(base,'dist','MyFontsEngine','MyFontsEngine.exe');
   try { await rpc('state'); }
@@ -78,7 +79,9 @@ app.whenReady().then(async () => {
     } finally {preview.destroy();}
   });
   window = new BrowserWindow({width:1180,height:820,minWidth:480,minHeight:620,frame:false,roundedCorners:true,title:'MyFonts',show:!process.argv.includes('--smoke-test')&&!process.argv.includes('--acceptance-test'),
-    backgroundColor:'#f8f9ff', webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+    icon:path.join(base,'ui/assets/brand',nativeTheme.shouldUseDarkColors?'app-white.ico':'app.ico'),
+    backgroundColor:'#ffffff', webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+  nativeTheme.on('updated',()=>{if(!window.isDestroyed())window.setIcon(path.join(base,'ui/assets/brand',nativeTheme.shouldUseDarkColors?'app-white.ico':'app.ico'));});
   ipcMain.handle('window-control', (_, action) => {
     if(action==='minimize') window.minimize();
     if(action==='maximize') window.isMaximized()?window.unmaximize():window.maximize();
@@ -100,7 +103,7 @@ app.whenReady().then(async () => {
   if (process.argv.includes('--acceptance-test')) {
     const offset=process.argv.indexOf('--acceptance-test');
     try {
-      await require(process.argv.includes('--fewshot-test')?'./fewshot-acceptance.cjs':'./acceptance.cjs')({window,rpc:projectRpc,folder:process.argv[offset+1],output:process.argv[offset+2]});
+      await require(process.argv.includes('--shell-test')?'./shell-acceptance.cjs':process.argv.includes('--fewshot-test')?'./fewshot-acceptance.cjs':'./acceptance.cjs')({window,rpc:projectRpc,folder:process.argv[offset+1],output:process.argv[offset+2]});
       app.quit();
     } catch(error) {
       fs.mkdirSync(process.argv[offset+2],{recursive:true});

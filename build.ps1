@@ -19,6 +19,8 @@ if destination.exists():
     shutil.rmtree(destination)
 shutil.copytree(root/'node_modules/electron/dist',destination)
 (destination/'electron.exe').rename(destination/'MyFonts.exe')
+from PyInstaller.utils.win32.icon import CopyIcons_FromIco
+CopyIcons_FromIco(str(destination/'MyFonts.exe'),[str(root/'ui/assets/brand/app.ico')])
 resources=destination/'resources'
 import os
 shutil.copytree(Path(os.environ['MYFONTS_ENGINE_STAGE'])/'MyFontsEngine',resources/'engine')
@@ -28,6 +30,7 @@ shutil.copy(root/'electron/main.cjs',resources/'app/electron/main.cjs')
 shutil.copy(root/'electron/preload.cjs',resources/'app/electron/preload.cjs')
 shutil.copy(root/'electron/acceptance.cjs',resources/'app/electron/acceptance.cjs')
 shutil.copy(root/'electron/fewshot-acceptance.cjs',resources/'app/electron/fewshot-acceptance.cjs')
+shutil.copy(root/'electron/shell-acceptance.cjs',resources/'app/electron/shell-acceptance.cjs')
 shutil.copy(root/'electron/window-appearance.cjs',resources/'app/electron/window-appearance.cjs')
 shutil.copy(root/'electron/visual-acceptance.cjs',resources/'app/electron/visual-acceptance.cjs')
 (resources/'app/package.json').write_text(json.dumps({'name':'myfonts','version':json.loads((root/'package.json').read_text())['version'],'main':'electron/main.cjs'}))

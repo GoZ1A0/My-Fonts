@@ -1,4 +1,5 @@
 import {setupControls,windowIcon} from './controls.js';
+import {wordmark} from './brand.js';
 import {t,locale,formatTime,setLanguage,startTranslation,translate} from './i18n.js';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -64,7 +65,7 @@ export function setup(ctx){
   const panel=$('settings-panel');panel.hidden=false;document.body.classList.add('settings-mode');
   document.querySelector('.app').inert=true;
   panel.innerHTML=`<div class="settings-heading"><button id="settings-back" class="control">← ${t('返回')}</button><h1>${t('设置')}</h1></div>
-  <section class="card settings-grid"><h2>外观</h2><label>主题<select id="theme"><option value="light">浅色</option><option value="dark">深色</option><option value="black">纯黑</option></select></label><h2>Language / 语言</h2><label>语言<select id="language"><option value="zh-CN">简体中文</option><option value="en">English</option></select></label><h2>动画</h2><label>动画<select id="motion"><option value="normal">正常</option><option value="reduced">减少动态效果</option></select></label><h2>通用</h2><label>操作记录<select id="history-preference"><option value="closed">默认收起</option><option value="open">默认展开</option></select></label><h2>关于</h2><div>MyFonts 1.4.0<button class="control" id="licenses">开源许可</button></div></section>`;
+  <section class="card settings-grid"><h2>外观</h2><label>主题<select id="theme"><option value="light">浅色</option><option value="dark">深色</option><option value="black">纯黑</option></select></label><h2>Language / 语言</h2><label>语言<select id="language"><option value="zh-CN">简体中文</option><option value="en">English</option></select></label><h2>动画</h2><label>动画<select id="motion"><option value="normal">正常</option><option value="reduced">减少动态效果</option></select></label><h2>通用</h2><label>操作记录<select id="history-preference"><option value="closed">默认收起</option><option value="open">默认展开</option></select></label><h2>关于</h2><div class="about-brand">${wordmark()}<span>1.4.1</span><button class="control" id="licenses">开源许可</button></div></section>`;
   $('theme').value=document.body.dataset.theme;$('language').value=locale();$('motion').value=localStorage.getItem('motion')||'normal';$('history-preference').value=localStorage.getItem('history-open')==='true'?'open':'closed';
   $('theme').onchange=()=>{document.body.dataset.theme=$('theme').value;localStorage.setItem('theme',$('theme').value);};
   $('language').onchange=()=>setLanguage($('language').value);

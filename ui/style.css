@@ -43,7 +43,9 @@ body {
   height: 100vh;
   border-radius: 0;
   overflow: hidden;
-  background: var(--page);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
   transition: background-color var(--motion) var(--ease),color var(--motion) var(--ease);
 }
 
@@ -57,11 +59,44 @@ header {
   -webkit-app-region: drag;
   user-select: none;
   background: var(--surface);
+  flex-shrink: 0;
 }
 
-header strong {
-  font-size: 23px;
-  letter-spacing: -1px;
+.wordmark {
+  display: inline-block;
+  width: 104px;
+  aspect-ratio: 1600 / 469;
+  flex-shrink: 0;
+  line-height: 0;
+}
+
+.wordmark img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.wordmark-white,
+body[data-theme=dark] .wordmark-dark,
+body[data-theme=black] .wordmark-dark {
+  display: none;
+}
+
+body[data-theme=dark] .wordmark-white,
+body[data-theme=black] .wordmark-white {
+  display: block;
+}
+
+.workspace {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  margin: 0 8px 8px;
+  border-radius: 24px;
+  background: var(--page);
+  overflow: hidden;
 }
 
 #project-name {
@@ -73,8 +108,10 @@ header strong {
 }
 
 .app {
+  position: relative;
   display: flex;
-  height: calc(100vh - 104px);
+  flex: 1;
+  min-height: 0;
 }
 
 nav {
@@ -324,6 +361,11 @@ footer {
   padding: 0 24px;
   font-size: 12px;
   border-top: 0;
+  flex-shrink: 0;
+}
+
+footer:has(#status:empty):has(#progress[hidden]) {
+  display: none;
 }
 
 #status {
@@ -387,7 +429,7 @@ canvas {
 
 body[data-theme=dark],body[data-theme=black] {
   color: #e2e5f3;
-  background: var(--page);
+  background: var(--surface);
   --surface: #202532;
   --muted: #bdc7db;
   --outline: #444957;
@@ -405,7 +447,7 @@ body[data-theme=dark],body[data-theme=black] {
 }
 
 body[data-theme=black] {
-  background: var(--page);
+  background: var(--surface);
   --surface: #10131a;
   --page: #000;
   --control: #242a36;
@@ -450,6 +492,21 @@ body[data-theme=dark] .warning,body[data-theme=black] .warning {
   font-size: 48px;
   letter-spacing: -2px;
   margin-bottom: 24px;
+}
+
+.home h1 .wordmark {
+  width: min(280px,100%);
+}
+
+.about-brand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.about-brand .wordmark {
+  width: 144px;
 }
 
 .home-actions {
@@ -919,8 +976,8 @@ input:focus-visible,select:focus-visible,textarea:focus-visible {
 }
 
 #settings-panel {
-  position: fixed;
-  inset: 64px 0 40px;
+  position: absolute;
+  inset: 0;
   padding: 28px max(24px,calc((100vw - 950px)/2));
   overflow: auto;
   z-index: 5;
@@ -1563,21 +1620,15 @@ header {
   height: 64px;
   padding-left: 14px;
 }
-header strong {
-  font-size: 20px;
-}
 #project-name {
   display: none;
 }
 main {
   padding: 20px 14px 140px;
 }
-.app {
-  height: calc(100vh - 104px);
-}
 nav {
-  position: fixed;
-  bottom: 40px;
+  position: absolute;
+  bottom: 0;
   left: 0;
   right: 0;
   width: 100%;
