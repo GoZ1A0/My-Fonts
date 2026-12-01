@@ -29,6 +29,7 @@ module.exports = async ({window, rpc, folder, output}) => {
   await check('single project opened', `(await window.myfonts.rpc('state')).project.sample_mode==='single'`);
   await run(`document.querySelector('#brand-open').click()`);
   await check('project actions and settings in popup menu',`document.querySelector('#project-panel').matches(':popover-open') && !document.querySelector('header #create') && !document.querySelector('.app').inert && document.querySelector('#project-panel #settings-open') && document.querySelector('#project-panel').getBoundingClientRect().height<300`);
+  await delay(240);
   await shot('project-menu');
   await run(`document.querySelector('#project-panel').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
   await check('popup Escape returns to workspace',`document.querySelector('#project-panel').hidden&&!document.querySelector('.app').inert`);
