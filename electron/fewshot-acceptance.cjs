@@ -72,7 +72,7 @@ module.exports = async ({window, rpc, folder, output}) => {
   await wait(`document.querySelector('#ai-plan-result').textContent.includes('已确认参考 0')`);
   await shot('ai-workspace');
   await check('AI integrated; versions last',`document.querySelectorAll('nav [data-page]').length===7&&document.querySelector('nav [data-page="6"]').textContent.includes('版本')`);
-  await run(`document.querySelector('#ai-clean').click()`);
+  await run(`document.querySelector('#ai-threshold').value='150';document.querySelector('#ai-clean').click()`);
   await wait(`(await window.myfonts.rpc('state')).project.jobs.at(-1).status==='complete'&&document.querySelector('[id^="candidate-"]')`);
   await run(`document.querySelector('[id^="candidate-"]').click()`);
   await wait(`document.querySelector('#candidate-image')?.naturalWidth>0`);

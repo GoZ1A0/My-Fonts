@@ -273,15 +273,15 @@ async function homePage(){
 async function assistancePanel(kind){
  const host=kind==='scan'?$('reports')?.closest('section'):$('samples');if(!host)return;
  const section=document.createElement('section');section.className='card';section.id='assistant-tools';
- section.innerHTML=`<h2>AI 辅助</h2><div class="actions">${button('ai-check','检查样本')}${button('ai-clean','提取清理候选')}${button('ai-bridge','断墨修复候选')}${button('ai-plan','更新真迹参考')}${button('ai-generate','生成整字候选')}${button('ai-rewrite','生成补写模板')}${button('ai-review','待审候选')}</div><div id="ai-plan-result" role="status"></div>`;
+ section.innerHTML=`<h2>AI 辅助</h2><div class="controls"><label>处理方式<select id="ai-clean-method"><option value="threshold">阈值提取</option><option value="background">背景清理</option></select></label><label>提取阈值<input id="ai-threshold" type="number" min="1" max="254" value="180"></label></div><div class="actions">${button('ai-check','检查样本')}${button('ai-clean','提取清理候选')}${button('ai-bridge','断墨修复候选')}${button('ai-plan','更新真迹参考')}${button('ai-generate','生成整字候选')}${button('ai-rewrite','生成补写模板')}${button('ai-review','待审候选')}</div><div id="ai-plan-result" role="status"></div>`;
  host.before(section);
  if(state.experiment)$('ai-plan-result').textContent=`已确认参考 ${state.experiment.references.length} 字 · 待写 ${state.experiment.to_write}`;
  const bound=async()=>{state=(await rpc('state')).project;return {project_id:state.id,version:state.version_head};};
- const keys=()=>kind==='review'&&chosen?sampleSlots().map(i=>`${chosen}:${i}`).filter(k=>active(k)):Object.keys(state.samples);
+ const keys=()=>kind==='review'&&chosen?(reviewSelected.size?[...reviewSelected]:[chosen]).flatMap(cp=>sampleSlots().map(i=>`${cp}:${i}`)).filter(k=>active(k)):Object.keys(state.samples);
  const versions=ks=>Object.fromEntries(ks.map(k=>[k,active(k)?.id]));
- const process=async(operation,method)=>{const b=await bound(),ks=keys();await rpc(operation,{...b,keys:ks,sample_versions:versions(ks),...(method?{method}:{})});await refresh(true);};
+ const process=async(operation,method)=>{const b=await bound(),ks=keys();await rpc(operation,{...b,keys:ks,sample_versions:versions(ks),...(method?{method,threshold:Number($('ai-threshold').value)}:{})});await refresh(true);};
  on('ai-check',()=>process('review_samples'));
- on('ai-clean',()=>process('repair_sample','threshold'));
+ on('ai-clean',()=>process('repair_sample',$('ai-clean-method').value));
  on('ai-bridge',()=>process('repair_sample','bridge'));
  on('ai-plan',async()=>{const b=await bound(),config=await rpc('assistant_config');const plan=await rpc('plan_samples',{...b,count:config.reference_count,holdout:state.experiment?.holdout||''});$('ai-plan-result').textContent=`已确认参考 ${plan.references.length} 字 · 待写 ${plan.to_write}`;});
  on('ai-generate',async()=>{const b=await bound();const text=kind==='review'?(reviewSelected.size?[...reviewSelected]:[chosen]).filter(Boolean).map(cp=>String.fromCodePoint(Number(cp))).join(''):targetCodes().filter(cp=>!complete(cp)).map(cp=>String.fromCodePoint(Number(cp))).join('');const r=await rpc('generate_candidates',{...b,text,idempotency_key:crypto.randomUUID()});status(`生成整字候选 · 手写补齐 ${r.unsupported}`);await refresh(true);});

@@ -1,5 +1,9 @@
 // Centralized UI translations. Form values and user-marked content are never translated.
 const pairs = `
+处理方式|Processing method
+阈值提取|Threshold extraction
+背景清理|Background cleanup
+提取阈值|Extraction threshold
 AI 辅助|AI assistance
 检查样本|Check samples
 提取清理候选|Create cleanup candidate
